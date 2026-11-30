@@ -139,13 +139,40 @@ over FlashInfer:
   reaches 0.9-1.9 TB/s on the selected KV at batch 32.
 - Building the 16-token summaries once per context costs 0.4-30 ms (batch 1
   at 8k to batch 32 at 128k).
-- These are per-layer numbers. Qwen3.5-9B has 8 full-attention layers in 32;
-  the Gated DeltaNet and MLP layers are unaffected. A rough estimate for
-  batch 32 at 128k (dense attention about 73 ms per step across the 8
-  layers, about 10 ms for streaming the 18 GB of weights) puts the
-  end-to-end step at about 4-5x faster with 16-token units at 5%; at batch 1
-  and 8k attention is about 3% of the step and nothing is gained. This
-  estimate is not a measurement.
+- These are per-layer numbers; section 5 measures the whole decode step.
+
+## 5. Whole decode step
+
+`bench_decode_step.py` builds the decode step of a Qwen3.5-9B-shaped model
+from its real layer shapes (random bf16 weights, about 8B parameters): 24
+Gated DeltaNet layers (projections, conv state, gated delta-rule update of
+the fp32 state), 8 full-attention layers with KV-cache write, SwiGLU MLPs
+and the 248k-way LM head, timed as one CUDA graph. The serving stacks here
+cannot run Qwen3.5 (vLLM 0.11 lacks it, and transformers uses PyTorch
+reference kernels for Gated DeltaNet and grows the KV cache by
+concatenation). Speedup of the whole step over dense FlashInfer attention:
+
+| Batch, context | Attention share of the dense step | 16-token @5% | 4-token @2% | 64-token @10% |
+| --- | --- | --- | --- | --- |
+| 1, 8k | 2.2% | 1.00 | 1.00 | 1.00 |
+| 1, 128k | 14.8% | 1.10 | 1.10 | 1.11 |
+| 8, 32k | 22.5% | 1.23 | 1.20 | 1.23 |
+| 8, 128k | 53.1% | 1.88 | 1.75 | 1.85 |
+| 32, 8k | 17.1% | 1.17 | 1.15 | 1.16 |
+| 32, 32k | 45.1% | 1.67 | 1.58 | 1.65 |
+
+- End to end the gain is bounded by attention's share of the step: at most
+  1.88x here (batch 8, 128k), nothing at batch 1 and 8k. An earlier
+  back-of-envelope estimate of 4-5x at batch 32 and 128k assumed too little
+  non-attention time; that configuration does not fit in 80 GB and was not
+  measured.
+- Once attention is routed it is a small part of the step, so the unit size
+  barely matters for speed (16-token at 5% and 64-token at 10% are within
+  2%), while it matters a lot for accuracy.
+- The delta-rule update is written with several PyTorch ops and moves its
+  state more often than a fused kernel; with a fused Gated DeltaNet the
+  non-attention part would be smaller and these speedups larger. RoPE is
+  omitted.
 
 ## What it says
 
@@ -157,7 +184,9 @@ over FlashInfer:
 - With cost included, 16-token units at a 5% budget are the best point
   measured: dense accuracy, 1.15-10.7x faster than dense decode per layer,
   and ahead of both 4-token units (router cost) and 64-token blocks
-  (accuracy). The router is the next bottleneck. Quest's 16-token pages
+  (accuracy). For the whole decode step of the hybrid model the gain is
+  1.0-1.9x, set by attention's share of the step (2-53% here); it matters
+  for long contexts at batch 8 and up. Quest's 16-token pages
   already sit at this granularity and two-level indexes that shrink the scan
   exist (HISA), so the granularity finding itself is not new; what this adds
   is a measured accuracy-and-time trade-off for training-free routing on a
@@ -170,5 +199,6 @@ and 51% at 8k tokens), training-free mean-key routers. Accuracy was
 measured on 3k- and 8k-token contexts, timing on 8k-128k tokens with the
 same budget fractions; accuracy beyond 8k is untested. Prefill is dense;
 routing applies to decode only, from the first answer token on. The timing
-uses random K / V of the right shapes, a contiguous (not paged) cache and
-one layer; end-to-end decode was not measured.
+uses random K / V of the right shapes and a contiguous (not paged) cache;
+the whole-step numbers come from a model with the real layer shapes and
+random weights, not from a serving engine.
