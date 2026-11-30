@@ -1,5 +1,42 @@
 # GeoT: Tensor Centric Library for Graph Neural Network via Efficient Segment Reduction on GPU
 
+## v2 (in progress): input-adaptive kernel portfolios
+
+GeoT v2 generalises GeoT's "pick the kernel config from the input" idea to irregular
+operators beyond GNNs: graph SpMM / segment reduce, MoE grouped GEMM, and varlen decode
+attention. Offline, a set of kernel variants is generated per input region and compressed
+into a small portfolio; online, a dispatcher picks one from cheap metadata features. The
+v1 kernels below stay as they are and serve as the GeoT baseline and variant seed.
+
+| Path | What |
+| --- | --- |
+| `geot/harness/` | timing (L2 flush, warmup, per-rep CUDA events, median), FP32 correctness, gap / p90 / coverage |
+| `geot/workloads/{spmm,moe_gemm,decode_attn}/` | reference, metadata features, known variants (library baselines + Triton families) |
+| `geot/traces/` | graph generators + OGB, MoE routing hooks, continuous-batching KV-length simulator |
+| `geot/portfolio/` | greedy set cover over variants |
+| `experiments/e0_oracle.py` | E0: every baseline vs. the per-input oracle, best static variant, coverage curve |
+| `experiments/e1_drift.py` | E1 proxy: tune on distribution A, measure the gap on B |
+| `experiments/collect_moe_routing.py` | per-layer routing dumps of Qwen3.5-35B-A3B on code / math / chat / multilingual text |
+| `experiments/run_all.sh` | reproduces everything in `experiments/RESULTS.md` |
+
+```bash
+python setup.py build_ext --inplace              # optional: GeoT CUDA baseline
+python experiments/e0_oracle.py spmm --scale small --ogb ogbn-arxiv ogbn-products --crystals
+python experiments/e0_oracle.py moe              # synthetic routing; --trace for real dumps
+python experiments/e0_oracle.py attn --source sharegpt swe-agent
+python experiments/e1_drift.py results/<run>/table.csv --pair 'ogb->crystal'
+pytest test/v2 -q
+```
+
+Environment used for `experiments/RESULTS.md`: one H100 PCIe 80GB, torch 2.9 (CUDA 12.8),
+Triton 3.5, vLLM 0.11.2, FlashInfer 0.5.2; `ogb` and `ase` for the graph sources;
+transformers >= 5 only for collecting Qwen3.5 routing traces.
+
+In conda environments FlashInfer's JIT ops need the system `libstdc++`; the experiment
+scripts and `test/v2/conftest.py` preload it.
+
+## v1
+
 ### TODO
 * general reduction type
 * autograd
