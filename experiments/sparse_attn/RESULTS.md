@@ -96,3 +96,40 @@ method. What these measurements add is the size of the task dependence
 (the oracle recompute rate is 0.68 on agent trajectories vs. 0.17 on chat
 at the same loss target) and that fixed schedules tuned on chat-like text
 lose 5-9x more recall on agent contexts.
+
+## Correction: real decode steps (`decode_steps.py`)
+
+The two sections above treat the last prompt positions as decode steps. On
+agent and chat contexts those positions are mostly tool output or user
+text, which a deployed model never generates, and on kg / multidoc they are
+the question. `decode_steps.py` instead cuts agent and chat contexts at an
+assistant-turn boundary (12.5K-16.4K tokens), keeps kg / multidoc ending
+with the generation prompt, and records 96 greedy decode steps of the
+model's own output (`results/sparse_attn/decode_qwen35_9b_16k`; Qwen3.5
+starts most non-agent answers with a thinking section).
+
+| Policy | Recompute rate agent / chat / kg / multidoc | Loss | p95 loss |
+| --- | --- | --- | --- |
+| fixed every 2 steps | 0.50 (all) | 0.015 / 0.003 / 0.006 / 0.005 | 0.044 / 0.007 / 0.015 / 0.013 |
+| fixed every 4 steps | 0.25 (all) | 0.028 / 0.006 / 0.010 / 0.010 | 0.066 / 0.014 / 0.022 / 0.025 |
+| query cosine < 0.6 | 0.28 / 0.25 / 0.32 / 0.30 | 0.019 / 0.005 / 0.005 / 0.007 | 0.039 / 0.011 / 0.013 / 0.014 |
+| query cosine < 0.7 | 0.47 / 0.46 / 0.51 / 0.50 | 0.008 / 0.002 / 0.002 / 0.003 | 0.019 / 0.005 / 0.007 / 0.007 |
+| oracle, loss > 0.02 | 0.36 / 0.11 / 0.16 / 0.17 | 0.002 / 0.003 / 0.002 / 0.003 | 0.005 / 0.007 / 0.005 / 0.006 |
+| never recompute | 0.01 | 0.130 / 0.059 / 0.035 / 0.051 | 0.277 / 0.190 / 0.096 / 0.152 |
+
+- Reuse is much safer at real decode steps than the prompt-position probe
+  suggested (every 4 steps: agent loss 0.028 instead of 0.111). The
+  prompt-position numbers above overstate selection churn and should not be
+  used for decode claims.
+- The task dependence remains but is smaller: at the same loss target the
+  oracle recomputes 3.3x more often on agent trajectories than on chat, and
+  a fixed schedule loses 4-5x more recall on agent contexts.
+- Query-similarity gating no longer adapts its rate by task (0.25-0.32 at
+  threshold 0.6); on agent contexts it halves the loss of a fixed schedule
+  at the same rate and matches it elsewhere.
+
+**n-gram repair (`ngram_repair.py`).** Blocks holding the token after an
+earlier occurrence of the last 2-4 tokens contain 1.4-1.8% of the mass that
+one-step reuse misses on agent decode steps and at most 0.9% elsewhere;
+adding them changes the loss by at most 0.001 under periodic or gated
+recompute. Copying from context does not explain where selections go stale.

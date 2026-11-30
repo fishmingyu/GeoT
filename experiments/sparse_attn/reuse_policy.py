@@ -40,7 +40,7 @@ BLOCK, LOCAL, INIT = 64, 2, 1
 
 def load(root: Path):
     meta = json.loads((root / "meta.json").read_text())
-    n, P = meta["length"], meta["positions"]
+    n, P = meta["length"], meta.get("positions", meta.get("steps"))
     seqs = []
     for f in sorted((root / "steps").glob("*.npz")):
         domain, ctx = f.stem.rsplit("_", 1)
@@ -49,17 +49,18 @@ def load(root: Path):
             layer = int(key[1:].split("_")[0])
             lse = z[key].astype(np.float32)                               # [Hkv, G, P, nb]
             fresh = z[key.replace("_lse", "_per_head")]                   # [Hkv, P, nb]
+            pk = key.replace("_lse", "_pos")
+            pos = z[pk] if pk in z.files else np.arange(n - P, n)          # decode dumps store real positions
             qk = key.replace("_lse", "_q")
             q = z[qk].astype(np.float32) if qk in z.files else None       # [Hkv, G, P, D]
             for h in range(lse.shape[0]):
                 seqs.append(dict(domain=domain, ctx=int(ctx), layer=layer, head=h, lse=lse[h], fresh=fresh[h],
-                                 q=None if q is None else q[h]))
+                                 q=None if q is None else q[h], pos=pos))
     return seqs, n, P
 
 
-def forced(P, n, nb):
-    pos = np.arange(n - P, n)
-    cur = pos // BLOCK
+def forced(pos, nb):
+    cur = np.asarray(pos) // BLOCK
     b = np.arange(nb)
     return (b[None] < INIT) | ((b[None] <= cur[:, None]) & (b[None] > cur[:, None] - LOCAL))   # [P, nb]
 
@@ -132,10 +133,8 @@ def main(argv=None):
     import pandas as pd
 
     seqs, n, P = load(args.root)
-    nb = seqs[0]["lse"].shape[-1]
-    frc = forced(P, n, nb)
     for s in seqs:
-        prepare(s, frc)
+        prepare(s, forced(s["pos"], s["lse"].shape[-1]))
     rng = np.random.default_rng(0)
     rows = []
     for name, decide in policies(args.taus, args.ks, args.eps, rng).items():
@@ -147,10 +146,10 @@ def main(argv=None):
         for s in seqs:
             kept, calls, rec = s["fresh"][0].copy(), 1, np.empty(P)
             for t in range(P):
-                r_keep = (s["mass"][t] * (kept | frc[t])).sum()
+                r_keep = (s["mass"][t] * (kept | s["frc"][t])).sum()
                 if t > 0 and s["recall_fresh"][t] - r_keep > eps:
                     kept, calls = s["fresh"][t].copy(), calls + 1
-                rec[t] = (s["mass"][t] * (kept | frc[t])).sum()
+                rec[t] = (s["mass"][t] * (kept | s["frc"][t])).sum()
             rows.append(dict(policy=f"oracle-{eps}", domain=s["domain"], ctx=s["ctx"], layer=s["layer"], head=s["head"],
                              rate=calls / P, loss=float((s["recall_fresh"] - rec).mean())))
     df = pd.DataFrame(rows)
