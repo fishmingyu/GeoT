@@ -192,6 +192,34 @@ the row-block kernel was added, the same SpMM pairs drifted by 0.15-0.27 (and
 | Attention | ShareGPT -> SWE-agent | FlashInfer TC | 0.010 | 0.015 | 0.015 | +0.005 | 0.001 |
 | Attention | SWE-agent -> ShareGPT | FlashInfer TC | 0.015 | 0.010 | 0.010 | -0.005 | 0.001 |
 
+## Agent-generated kernels
+
+The plan's core claim is that a kernel agent can produce such variants.
+`experiments/eval_agent_spmm.py` times the kernels frozen by an earlier
+agent search (`experiments/agent_kernels/`: ddot with a local
+Qwen2.5-Coder-7B and with Qwen3-Coder-30B-A3B, 3 generation calls each, fit
+on six ogbn-products blocks; KernelAgent with the 7B model accepted nothing)
+in the same run as all 48 built-in variants on the 64 native-order inputs.
+All 192 agent measurements were correct; none shared the GPU. Gap to the
+oracle over the built-in variants:
+
+| Kernel | Overall (p90) | OGB | Power-law | Bipartite | Crystal | Radius / water |
+| --- | --- | --- | --- | --- | --- | --- |
+| agent seed (row split) | 2.02 (8.37) | 1.27 | 2.56 | 16.1 | 0.99 | 0.90 |
+| ddot + Qwen2.5-Coder-7B | 1.42 (6.06) | 0.95 | 1.84 | 11.7 | 0.62 | 0.49 |
+| ddot + Qwen3-Coder-30B-A3B | 2.15 (4.96) | 1.32 | 2.33 | 4.99 | 2.18 | 1.48 |
+| cuSPARSE / GeoT CUDA COO | 0.69 / 0.68 | 0.45 / 0.32 | 0.29 / 0.28 | 0.90 / 0.66 | 0.98 / 1.05 | 0.96 / 1.03 |
+| row blocks (best config per input) | 0.02 | 0.00 | 0.04 | 0.12 | 0.00 | 0.00 |
+
+The 7B search changed one constant (32 instead of 16 nonzeros per step):
+1.25x faster than its seed overall, faster than the libraries on atom
+graphs, but 2.4x behind the oracle and never faster than the row-block
+kernel on any input. The 30B search rewrote the schedule and came out slower
+than the seed. Both inherit the row-split weakness on skewed graphs
+(bipartite gaps of 5-12), i.e. tuning on ogbn-products blocks does not
+transfer. At this model size and call budget the agents did not find the
+load-balancing schedule that captures the SpMM headroom.
+
 ## What this says about the plan
 
 1. **For SpMM, one good load-balanced kernel removes most of the drift.**
@@ -202,20 +230,24 @@ the row-block kernel was added, the same SpMM pairs drifted by 0.15-0.27 (and
    not fit in L2: the best kernel for ogbn-products alone (a plain row
    split) loses 60% on atom graphs and 4.7x on bipartite graphs. A small
    portfolio (K = 4) covers 95% of inputs.
-2. **MoE and decode attention have neither drift nor headroom with today's
+2. **The agents tried so far do not find the headroom.** Local 7B / 30B
+   coder models with three calls produced row-split kernels 2.4-3.1x behind
+   the oracle and never beat the row blocks; whether stronger agents or
+   larger budgets do is the open question for the agent part of the plan.
+3. **MoE and decode attention have neither drift nor headroom with today's
    kernels.** Both libraries already adapt per input (vLLM looks up configs
    by token count, FlashInfer plans split-KV per batch) and run near the
    bandwidth ceiling. The proxy cannot see drift that only an
    agent-specialised kernel would show, but there is little room left for
    one to use.
-3. **The SpMM headroom was real and was mostly load balance.** A kernel that
+4. **The SpMM headroom was real and was mostly load balance.** A kernel that
    schedules rows by degree and splits the long tail adaptively is 1.26x
    faster than the best of 36 earlier variants (1.34-1.45x on atom graphs,
    which now sit at the L2-gather reference) and about 1.7x faster than
    cuSPARSE and GeoT's CUDA kernels. The remaining 2-2.7x on OGB, power-law
    and bipartite graphs is locality (X larger than L2) and very short rows.
    The cluster-pair tensor-core kernel does not help at 5-6 A cutoffs.
-4. **Free win found on the way.** vLLM on H100 PCIe runs MoE with its default
+5. **Free win found on the way.** vLLM on H100 PCIe runs MoE with its default
    config because its tuned tables are keyed by exact device name; the SXM
    table recovers 15.5% on average (up to 1.52x on prefill).
 
