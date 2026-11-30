@@ -88,7 +88,7 @@ def worker(rmd17: Path, backend: str, name: str) -> dict:
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rmd17", type=Path, required=True)
-    p.add_argument("--backends", nargs="+", default=["e3nn", "cueq", "cueq_fused"])
+    p.add_argument("--backends", nargs="+", default=["e3nn", "cueq", "cueq_fused", "oeq_fused"])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--gpu-lock", default="results/gpu.lock")
     p.add_argument("--worker", nargs=2, metavar=("BACKEND", "INPUT"), help=argparse.SUPPRESS)

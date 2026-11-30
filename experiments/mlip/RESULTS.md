@@ -70,3 +70,58 @@ compute-bound. In the small cases the ~580 kernels average 2.5-4 us each,
 so even the busy floor is mostly per-kernel fixed cost that one persistent
 kernel would not pay. Missing baselines: torch.compile, OpenEquivariance,
 JET-MLIPs.
+
+## More baselines: OpenEquivariance and torch.compile
+
+OpenEquivariance 0.7.0 (0.8.x needs PyTorch >= 2.10; built JIT against
+CUDA 12.8) as MACE's fused convolution with atomic accumulation
+(`--backends oeq_fused`, `results/mlip/baselines_mace_oeq`). Its force
+evaluation can be captured as a CUDA graph (replay = busy time), so it
+lowers the best available time for small inputs:
+
+| Input | Atoms | OEQ graph replay (ms) | Fused cueq busy (ms) | Ratio |
+| --- | --- | --- | --- | --- |
+| aspirin x8 | 168 | 3.70 | 1.44 | 2.6 |
+| aspirin x32 | 672 | 10.11 | 2.27 | 4.5 |
+| water | 300 | 6.13 | 2.29 | 2.7 |
+| Si diamond | 512 | 8.56 | 2.29 | 3.7 |
+
+From ~3,000 atoms OEQ is slower than cuEquivariance (e.g. 51.6 vs 26.4 ms on
+3,000 water atoms): MACE routes only the convolution to OEQ, and the
+symmetric contraction stays on e3nn kernels.
+
+torch.compile on 672 aspirin atoms (energy + forces, steady state after
+compilation, results equal to eager within 1e-7): e3nn 27.6 ms (default)
+and 25.9 ms (reduce-overhead); fused cueq 23.9 ms (default), while
+reduce-overhead fails on the same capture error.
+
+## Convolution schedules (`conv_schedules.py`)
+
+The second interaction block's convolution (128x0e+128x1o nodes, spherical
+harmonics to l=3, per-edge weights) alone, GPU kernel time per call
+(`results/mlip/conv_schedules/conv_schedules.csv`):
+
+| Input (atoms / edges) | e3nn | cueq | cueq fused | OEQ atomic | OEQ sorted |
+| --- | --- | --- | --- | --- | --- |
+| forward: aspirin x32 (672 / 9,654) | 1.342 | 0.676 | **0.087** | 0.132 | 0.233 |
+| forward: aspirin x512 (10,752 / 154,864) | 21.00 | 10.71 | **1.349** | 4.665 | 1.392 |
+| forward: water (3,000 / 162,008) | 21.89 | 11.15 | **1.320** | 3.459 | 1.321 |
+| forward: water (9,000 / 512,752) | 70.96 | 35.66 | 4.137 | 14.27 | **3.977** |
+| forward: Si (4,096 / 114,688) | 15.61 | 7.98 | 1.023 | 2.825 | **0.985** |
+| forward: Si (32,768 / 917,504) | 128.98 | 64.21 | 8.160 | 25.05 | **6.660** |
+| fwd+bwd: aspirin x32 | 5.081 | 1.364 | **0.177** | 0.315 | 0.444 |
+| fwd+bwd: aspirin x512 | 79.00 | 20.95 | **2.667** | 8.237 | 4.949 |
+| fwd+bwd: water 3,000 | 82.80 | 21.76 | **2.568** | 6.813 | 4.752 |
+| fwd+bwd: water 9,000 | 258.05 | 69.01 | **8.457** | 25.41 | 15.02 |
+| fwd+bwd: Si 4,096 | 60.48 | 15.59 | **1.981** | 5.251 | 3.431 |
+| fwd+bwd: Si 32,768 | 463.68 | 124.70 | **16.80** | 46.78 | 28.17 |
+
+- Atomic vs. receiver-sorted accumulation flips with the input: atomic is
+  1.8x faster on the 672-atom molecule batch, sorted is 3.4-3.8x faster in
+  the forward pass from ~5,000 atoms. MACE's OEQ integration fixes atomic.
+- Fused cuEquivariance is the fastest forward + backward schedule
+  everywhere measured.
+- On the 672-atom batch the two convolutions take about 0.35 ms (fwd+bwd)
+  of the fused model's 2.27 ms kernel time; the rest is spread over ~580
+  other small kernels, so a whole-step kernel, not a faster convolution, is
+  what removes the small-system overhead.

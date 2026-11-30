@@ -90,10 +90,14 @@ def inputs(src: Path):
 def build(backend: str, device, avg_neighbors: float):
     from e3nn import o3
     from mace import modules
-    from mace.modules.wrapper_ops import CuEquivarianceConfig
+    from mace.modules.wrapper_ops import CuEquivarianceConfig, OEQConfig
 
     torch.manual_seed(0)
-    cueq = None
+    cueq, oeq = None, None
+    if backend == "oeq_fused":                                # OpenEquivariance fused conv with atomic scatter
+        oeq = OEQConfig(enabled=True, optimize_channelwise=True, conv_fusion="atomic")
+        if not oeq.enabled:
+            raise RuntimeError("openequivariance is not importable")
     if backend.startswith("cueq"):
         cueq = CuEquivarianceConfig(enabled=True, layout="ir_mul", group="O3_e3nn", optimize_all=True,
                                     conv_fusion=backend == "cueq_fused")
@@ -102,7 +106,8 @@ def build(backend: str, device, avg_neighbors: float):
                          interaction_cls_first=block, num_interactions=2, num_elements=len(Z),
                          hidden_irreps=o3.Irreps("128x0e+128x1o"), MLP_irreps=o3.Irreps("16x0e"),
                          atomic_energies=np.zeros(len(Z)), avg_num_neighbors=avg_neighbors, atomic_numbers=Z,
-                         correlation=3, gate=torch.nn.functional.silu, cueq_config=cueq)
+                         correlation=3, gate=torch.nn.functional.silu, cueq_config=cueq,
+                         **({"oeq_config": oeq} if oeq is not None else {}))
     return model.to(device).float().eval()
 
 
