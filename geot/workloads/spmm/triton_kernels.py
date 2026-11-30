@@ -18,6 +18,7 @@ are float32. Output is [n_rows, F] float32; seg_* need a zeroed output.
 """
 from __future__ import annotations
 
+import torch
 import triton
 import triton.language as tl
 
@@ -117,4 +118,60 @@ def seg_sr_spmm(row, col, val, x, out, GROUP: int, BF: int, num_warps: int = 1):
     out.zero_()
     grid = (triton.cdiv(nnz, GROUP), triton.cdiv(F, BF))
     _seg_sr_kernel[grid](row, col, val, x, out, nnz, F, GROUP=GROUP, BF=BF, num_warps=num_warps)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Block-sparse (BSR) SpMM on tensor cores, for graphs whose nonzeros cluster
+# into dense blocks once nodes are ordered by locality (radius graphs of atoms
+# sorted along a space-filling curve, like the cluster-pair lists of MD codes).
+# Each nonzero BS x BS block multiplies a BS-row slice of X that is loaded once
+# and reused by all BS output rows, instead of being gathered row by row.
+# "tf32x3" splits fp32 operands into three TF32 products, which keeps fp32
+# accuracy at tensor-core speed.
+
+@triton.jit
+def _bsr_kernel(brow_ptr, bcol, bval, x, out, n_rows, n_cols, F,
+                BS: tl.constexpr, BF: tl.constexpr, PREC: tl.constexpr):
+    pid_b = tl.program_id(0)
+    pid_f = tl.program_id(1)
+    ii = tl.arange(0, BS)
+    f = pid_f * BF + tl.arange(0, BF)
+    fm = f < F
+    start = tl.load(brow_ptr + pid_b)
+    end = tl.load(brow_ptr + pid_b + 1)
+    acc = tl.zeros((BS, BF), dtype=tl.float32)
+    for k in range(start, end):
+        c = tl.load(bcol + k)
+        a = tl.load(bval + k.to(tl.int64) * BS * BS + ii[:, None] * BS + ii[None, :])
+        xr = c * BS + ii
+        xv = tl.load(x + xr[:, None].to(tl.int64) * F + f[None, :],
+                     mask=(xr[:, None] < n_cols) & fm[None, :], other=0.0)
+        acc += tl.dot(a, xv, input_precision=PREC)
+    r = pid_b * BS + ii
+    tl.store(out + r[:, None].to(tl.int64) * F + f[None, :], acc,
+             mask=(r[:, None] < n_rows) & fm[None, :])
+
+
+def to_bsr(rowptr, col, val, n_rows: int, n_cols: int, BS: int):
+    """CSR (device tensors) -> BSR: (block_rowptr int32, block_col int32, dense blocks [nb, BS, BS])."""
+    row = torch.repeat_interleave(torch.arange(n_rows, device=col.device), torch.diff(rowptr))
+    nbc = triton.cdiv(n_cols, BS)
+    key = (row // BS) * nbc + col // BS
+    ukey, inv = torch.unique(key, sorted=True, return_inverse=True)
+    blocks = torch.zeros(ukey.numel(), BS, BS, dtype=val.dtype, device=val.device)
+    blocks[inv, row % BS, col % BS] = val
+    brow = ukey // nbc
+    nbr = triton.cdiv(n_rows, BS)
+    bptr = torch.zeros(nbr + 1, dtype=torch.int64, device=col.device)
+    bptr[1:] = torch.cumsum(torch.bincount(brow, minlength=nbr), 0)
+    return bptr.to(torch.int32), (ukey % nbc).to(torch.int32), blocks
+
+
+def bsr_spmm(bptr, bcol, blocks, x, out, BS: int, BF: int, prec: str = "tf32x3",
+             num_warps: int = 4, num_stages: int = 3):
+    n_rows, F = out.shape
+    grid = (bptr.numel() - 1, triton.cdiv(F, BF))
+    _bsr_kernel[grid](bptr, bcol, blocks, x, out, n_rows, x.shape[0], F,
+                      BS=BS, BF=BF, PREC=prec, num_warps=num_warps, num_stages=num_stages)
     return out

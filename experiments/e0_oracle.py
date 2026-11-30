@@ -61,6 +61,8 @@ def spmm_records(args):
                G.crystal_radius_graph("Fe", 54_000, 6.0, seed=args.seed),
                G.crystal_radius_graph("NaCl", 64_000, 6.0, seed=args.seed),
                G.water_box_graph(20_000, 5.0, seed=args.seed)]
+    if args.spatial_order:  # add Morton-renumbered copies of every graph with atom coordinates
+        gs += [G.spatial_order(g) for g in gs if g.coords is not None]
     return records(gs, tuple(args.feat))
 
 
@@ -182,6 +184,8 @@ def main(argv=None):
     p.add_argument("--ogb", nargs="*", default=None)
     p.add_argument("--data-root", default="data/ogb")
     p.add_argument("--crystals", action="store_true", help="add rattled-crystal and water radius graphs")
+    p.add_argument("--spatial-order", action="store_true",
+                   help="also add copies of atom graphs renumbered along a Morton curve")
     # moe
     p.add_argument("--trace", nargs="*", default=None)
     p.add_argument("--phase", nargs="+", default=["prefill", "decode"])
@@ -212,7 +216,8 @@ def main(argv=None):
                       warmup=args.warmup, reps=args.reps, cuda_graph=args.cuda_graph,
                       exclusive_wait_s=args.exclusive_wait)
     df.to_csv(out_dir / "table.csv", index=False)
-    meta = {"workload": args.workload, "args": vars(args), "clock": clock_status()}
+    meta = {"workload": args.workload, "args": vars(args), "clock": clock_status(),
+            "loadavg_1_5_15": list(os.getloadavg()), "cpus": os.cpu_count()}
     print_summary(summarize(df, out_dir, meta))
 
 

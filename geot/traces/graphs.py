@@ -13,7 +13,7 @@ SpMM computes out[r] = sum_{e in row r} val[e] * X[col[e]].
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -25,6 +25,7 @@ class Graph:
     rowptr: np.ndarray  # int64 [n_rows + 1]
     col: np.ndarray     # int64 [nnz]
     n_cols: int
+    coords: np.ndarray | None = field(default=None, repr=False)  # [n, 3] for atomistic graphs
 
     @property
     def n_rows(self) -> int:
@@ -97,7 +98,9 @@ def radius_graph(n_atoms: int, cutoff: float = 5.0, density: float = 0.08, seed:
     row = np.concatenate([pairs[:, 0], pairs[:, 1]])
     col = np.concatenate([pairs[:, 1], pairs[:, 0]])
     name = name or f"radius_n{n}_r{cutoff:g}_rho{density:g}_s{seed}"
-    return from_coo(name, "radius", row, col, n, n)
+    g = from_coo(name, "radius", row, col, n, n)
+    g.coords = np.mod(positions, box) if (periodic and box is not None) else positions
+    return g
 
 
 # Periodic structures of the kind MLIP molecular dynamics runs on:
@@ -127,7 +130,9 @@ def crystal_radius_graph(material: str, n_atoms: int = 32_000, cutoff: float = 5
     atoms.rattle(stdev=rattle, seed=seed)
     i, j = neighbor_list("ij", atoms, cutoff)
     n = len(atoms)
-    return from_coo(f"crystal_{material}_n{n}_r{cutoff:g}", "crystal", i, j, n, n)
+    g = from_coo(f"crystal_{material}_n{n}_r{cutoff:g}", "crystal", i, j, n, n)
+    g.coords = atoms.get_positions(wrap=True)
+    return g
 
 
 def water_box_graph(n_molecules: int = 10_000, cutoff: float = 5.0, seed: int = 0) -> Graph:
@@ -148,6 +153,36 @@ def water_box_graph(n_molecules: int = 10_000, cutoff: float = 5.0, seed: int = 
     pos = (centers[:, None, :] + np.einsum("nij,aj->nai", rot, local)).reshape(-1, 3)
     return radius_graph(pos.shape[0], cutoff, positions=pos, box=np.full(3, side),
                         name=f"water_n{pos.shape[0]}_r{cutoff:g}")
+
+
+def morton_order(coords: np.ndarray, bits: int = 10) -> np.ndarray:
+    """Permutation that sorts points along a 3D Morton (Z-order) curve."""
+    c = np.asarray(coords, dtype=np.float64)
+    lo, hi = c.min(axis=0), c.max(axis=0)
+    q = ((c - lo) / np.maximum(hi - lo, 1e-12) * ((1 << bits) - 1)).astype(np.uint64)
+    code = np.zeros(len(c), dtype=np.uint64)
+    for b in range(bits):
+        for d in range(3):
+            code |= ((q[:, d] >> np.uint64(b)) & np.uint64(1)) << np.uint64(3 * b + d)
+    return np.argsort(code, kind="stable")
+
+
+def permute(g: Graph, perm: np.ndarray, suffix: str = "perm") -> Graph:
+    """Relabel a square graph: new node i is old node perm[i] (rows and columns)."""
+    assert g.n_rows == g.n_cols, "permute() relabels square graphs"
+    inv = np.empty_like(perm)
+    inv[perm] = np.arange(perm.size)
+    row = np.repeat(np.arange(g.n_rows), g.degrees())
+    out = from_coo(f"{g.name}_{suffix}", g.family, inv[row], inv[g.col], g.n_rows, g.n_cols)
+    out.coords = None if g.coords is None else g.coords[perm]
+    return out
+
+
+def spatial_order(g: Graph) -> Graph:
+    """The graph with atoms renumbered along a Morton curve (what MD codes do periodically)."""
+    if g.coords is None:
+        raise ValueError(f"{g.name} has no coordinates")
+    return permute(g, morton_order(g.coords), "morton")
 
 
 def bipartite_graph(n_rows: int, n_cols: int, avg_deg: float, row_exponent: float = 1.8,

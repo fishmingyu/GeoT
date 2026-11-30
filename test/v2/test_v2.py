@@ -174,18 +174,23 @@ def test_other_gpu_processes_excludes_self():
 def test_roofline_models_and_fraction():
     from geot.harness.roofline import sol_fraction
     from geot.workloads import get_workload
-    peaks = {"hbm_bytes_per_s": 2e12, "bf16_flops": 5e14, "fp32_flops": 4e13}
+    peaks = {"hbm_bytes_per_s": 2e12, "l2_bytes_per_s": 6e12, "bf16_flops": 5e14, "fp32_flops": 4e13}
     # memory-bound: 2 GB at 2 TB/s = 1 ms -> running in 2 ms is 50% of the ceiling
-    assert sol_fraction(2e9, 1e9, 2.0, peaks, "bf16_flops") == pytest.approx(0.5)
+    assert sol_fraction({"dram_bytes": 2e9, "flops": 1e9}, 2.0, peaks, "bf16_flops") == pytest.approx(0.5)
     # compute-bound: 5e14 flops at 5e14 flop/s = 1 s
-    assert sol_fraction(1.0, 5e14, 1000.0, peaks, "bf16_flops") == pytest.approx(1.0)
+    assert sol_fraction({"dram_bytes": 1.0, "flops": 5e14}, 1000.0, peaks, "bf16_flops") == pytest.approx(1.0)
+    # no-reuse ceiling: 12 GB through L2 at 6 TB/s = 2 ms
+    m = {"dram_bytes": 2e9, "flops": 0.0, "l2_bytes": 12e9}
+    assert sol_fraction(m, 4.0, peaks, "fp32_flops") == pytest.approx(0.25)
+    assert sol_fraction(m, 4.0, peaks, "fp32_flops", reuse=False) == pytest.approx(0.5)
     spmm = get_workload("spmm").roofline({"feat_dim": 64, "nnz": 1000, "n_rows": 100, "n_cols": 100})
-    assert spmm == (1000 * 12 + 101 * 8 + 200 * 64 * 4, 2.0 * 1000 * 64)
+    assert spmm == {"dram_bytes": 1000 * 12 + 101 * 8 + 200 * 64 * 4, "flops": 2.0 * 1000 * 64,
+                    "l2_bytes": 1000 * 64 * 4.0}
     moe = get_workload("moe").roofline({"assignments": 8, "active_experts": 8, "tokens": 1,
                                         "hidden": 2048, "intermediate": 512})
-    assert moe[0] > 8 * 3 * 2048 * 512 * 2 and moe[1] == 2.0 * 8 * 3 * 2048 * 512
+    assert moe["dram_bytes"] > 8 * 3 * 2048 * 512 * 2 and moe["flops"] == 2.0 * 8 * 3 * 2048 * 512
     attn = get_workload("attn").roofline({"kv_total": 1000, "batch": 2, "gqa_ratio": 8, "kv_heads": 2, "head_dim": 256})
-    assert attn[0] == 1000 * 2 * 256 * 4 + 2 * 16 * 256 * 4
+    assert attn["dram_bytes"] == 1000 * 2 * 256 * 4 + 2 * 16 * 256 * 4
 
 
 def test_gpu_lease_is_exclusive(tmp_path):
@@ -200,3 +205,15 @@ def test_gpu_lease_is_exclusive(tmp_path):
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with gpu_lease(None):  # disabled
         pass
+
+
+@cuda
+def test_bsr_tensor_core_spmm_on_spatially_ordered_graph():
+    from geot.harness.runner import run_workload
+    from geot.workloads.spmm import SpMMWorkload, bsr_fill, records
+    g = G.spatial_order(G.radius_graph(3000, 5.0, 0.08, seed=2))
+    assert bsr_fill(g, 16)[1] >= 0.05  # Morton order makes 16 x 16 blocks dense enough
+    names = [f"tr_bsr{bs}_f{bf}" for bs in (16, 32) for bf in (32, 64)]
+    df = run_workload(SpMMWorkload(), records([g], (48,)), variant_names=names, warmup=1, reps=3, verbose=False)
+    ran = df[df.status != "unsupported"]
+    assert len(ran) > 0 and (ran.status == "ok").all(), ran[["variant", "status"]].to_string()

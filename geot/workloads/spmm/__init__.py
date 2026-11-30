@@ -48,6 +48,20 @@ def records(graphs, feat_dims=(32, 64, 128, 256)) -> list[SpMMRecord]:
     return [SpMMRecord(g, f) for g in graphs for f in feat_dims]
 
 
+_BSR_STATS: dict = {}
+
+
+def bsr_fill(g: Graph, BS: int) -> tuple[int, float]:
+    """(number of nonzero BS x BS blocks, fraction of their entries that are nonzeros); cached per graph."""
+    key = (g.name, g.nnz, BS)
+    if key not in _BSR_STATS:
+        row = np.repeat(np.arange(g.n_rows, dtype=np.int64), g.degrees())
+        nbc = -(-g.n_cols // BS)
+        nb = int(np.unique((row // BS) * nbc + g.col // BS).size)
+        _BSR_STATS[key] = (nb, g.nnz / max(nb * BS * BS, 1))
+    return _BSR_STATS[key]
+
+
 def _next_pow2(n: int) -> int:
     return 1 << max(0, (n - 1).bit_length())
 
@@ -91,13 +105,14 @@ class SpMMWorkload(Workload):
             "empty_row_frac": float((deg == 0).mean()) if deg.size else 0.0,
         }
 
-    def roofline(self, f: dict) -> tuple[float, float]:
-        # col (int64) + val (fp32) per nonzero, rowptr (int64), X read once,
-        # out written once (fp32). Treating X as read once is optimistic: it
-        # assumes perfect reuse of gathered rows.
+    def roofline(self, f: dict) -> dict:
+        # DRAM: col (int64) + val (fp32) per nonzero, rowptr (int64), X read
+        # once, out written once (fp32). Reading X once assumes perfect reuse
+        # of gathered rows. Without on-chip reuse every nonzero pulls its X
+        # row (F x fp32) through L2 at best.
         F, nnz = f["feat_dim"], f["nnz"]
-        bytes_ = nnz * 12 + (f["n_rows"] + 1) * 8 + (f["n_cols"] + f["n_rows"]) * F * 4
-        return bytes_, 2.0 * nnz * F
+        dram = nnz * 12 + (f["n_rows"] + 1) * 8 + (f["n_cols"] + f["n_rows"]) * F * 4
+        return {"dram_bytes": dram, "flops": 2.0 * nnz * F, "l2_bytes": nnz * F * 4.0}
 
     def variants(self) -> list[Variant]:
         vs: list[Variant] = []
@@ -180,6 +195,9 @@ class SpMMWorkload(Workload):
         for group in (8, 32, 128):
             for bf in (32, 64):
                 vs.append(self._seg_sr_variant(group, bf))
+        for bs in (16, 32):
+            for bf in (32, 64, 128):
+                vs.append(self._bsr_variant(bs, bf))
         return vs
 
     @staticmethod
@@ -205,6 +223,20 @@ class SpMMWorkload(Workload):
         return Variant(f"tr_seg_pr_c{chunk}_f{bf}", build, family="triton:seg_pr",
                        requires=("triton",), supports=self._bf_ok(bf),
                        params={"chunk": chunk, "bf": bf})
+
+    def _bsr_variant(self, bs, bf, min_fill=0.05, max_bytes=4 << 30) -> Variant:
+        def supports(inp: SpMMInput) -> bool:
+            if bf > max(32, _next_pow2(inp.feat_dim)):
+                return False
+            nb, fill = bsr_fill(inp.rec.graph, bs)
+            return fill >= min_fill and nb * bs * bs * 4 <= max_bytes
+
+        def build(inp: SpMMInput):
+            bptr, bcol, blocks = tk.to_bsr(inp.rowptr, inp.col, inp.val, inp.n_rows, inp.x.shape[0], bs)
+            out = torch.empty(inp.n_rows, inp.feat_dim, device=inp.x.device)
+            return lambda: tk.bsr_spmm(bptr, bcol, blocks, inp.x, out, BS=bs, BF=bf)
+        return Variant(f"tr_bsr{bs}_f{bf}", build, family="triton:bsr_tc", requires=("triton",),
+                       supports=supports, params={"bs": bs, "bf": bf, "precision": "tf32x3"})
 
     def _seg_sr_variant(self, group, bf) -> Variant:
         def build(inp: SpMMInput):

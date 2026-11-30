@@ -29,7 +29,7 @@ done
 
 # 2. E0 ---------------------------------------------------------------------
 [ -f "$OUT/e0_spmm/summary.json" ] || \
-  python experiments/e0_oracle.py spmm --scale small --ogb ogbn-arxiv ogbn-products --crystals \
+  python experiments/e0_oracle.py spmm --scale small --ogb ogbn-arxiv ogbn-products --crystals --spatial-order \
     --out "$OUT/e0_spmm"
 
 [ -f "$OUT/e0_moe/summary.json" ] || \

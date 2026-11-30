@@ -59,11 +59,13 @@ class Workload(ABC):
     def tolerance(self, inp: Any, variant: Variant) -> tuple[float | None, float | None]:
         return (None, None)
 
-    def roofline(self, f: dict) -> tuple[float, float] | None:
-        """(minimum DRAM bytes, FLOPs) of one call, from a row of `features()`.
+    def roofline(self, f: dict) -> dict | None:
+        """Traffic model of one call, from a row of `features()`.
 
-        Used to express measured times as a fraction of the hardware speed of
-        light; None if the workload has no model.
+        Returns {"dram_bytes": minimum DRAM traffic, "flops": ..., and
+        optionally "l2_bytes": traffic that must pass through L2 when the
+        kernel has no on-chip reuse}. Used to express measured times as a
+        fraction of the hardware ceilings; None if the workload has no model.
         """
         return None
 

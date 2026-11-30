@@ -116,13 +116,13 @@ class MoEWorkload(Workload):
             "intermediate": float(rec.intermediate),
         }
 
-    def roofline(self, f: dict) -> tuple[float, float]:
+    def roofline(self, f: dict) -> dict:
         # bf16: weights of every active expert read once (w1: 2I x H, w2: H x I),
         # hidden read, intermediate written and read, output written.
         H, I = f.get("hidden", 2048.0), f.get("intermediate", 512.0)
         A = f["assignments"]
         bytes_ = f["active_experts"] * 3 * H * I * 2 + f["tokens"] * H * 2 * 2 + A * (2 * I + H) * 2 * 2
-        return bytes_, 2.0 * A * 3 * H * I
+        return {"dram_bytes": bytes_, "flops": 2.0 * A * 3 * H * I}
 
     def tolerance(self, inp, variant):
         return (5e-2, 2e-2)
