@@ -15,6 +15,9 @@ The best static OGB choice splits the sorted edge stream into chunks and perform
 
 On held-out OGB inputs the learned tree recovers almost all of the available gain. On molecular inputs even perfect selection from the OGB portfolio leaves a 44.1\% gap. The OGB-trained tree increases that gap to 65.6\%. Rel-F1 produces a different failure mode. The restricted oracle improves on the static choice, but the tree incurs a 28.0\% gap, larger than the 16.9\% static gap. A separate evaluation of PyG's \texttt{torch\_scatter.segment\_csr} path includes gathering the source features and multiplying by edge weights. It passed all 540 region--width--round checks and its best ratio to the original empirical oracle was 2.15. Both runs used independently timed sessions on the same device.
 
+\paragraph{A stronger candidate set.}
+The 28 candidates predate a degree-sorted row-block kernel. It visits rows in order of decreasing degree, so the rows of one program have similar lengths, and splits rows longer than $\max(128, 4\bar d)$ nonzeros into chunks that are combined atomically. On 64 whole-graph inputs it is $1.26\times$ faster than the best of 36 earlier variants (geometric mean of per-input minima). We re-timed the same 180 inputs in one additional round with all 48 current candidates (6,936 correct entries, no concurrent GPU process). Against the 28-candidate oracle this run reproduces the static gaps of Table~\ref{tab:real}: 12.3\% on new OGB blocks and 82.0\% on the molecular batches. The OGB-selected policy does not change, because on blocks of 512 to 8,192 rows a row-block schedule launches too few programs. Row blocks are much faster on the molecular batches, so against the 48-candidate oracle the transferred choice has a 135.4\% gap there. The relational gap stays at 16.5\%. A stronger portfolio increases the measured transfer loss instead of removing it.
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{graph_coverage.pdf}
