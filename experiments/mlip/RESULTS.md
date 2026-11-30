@@ -153,3 +153,32 @@ cuEquivariance block (64 kernels) except at 2,688 atoms (+4%), and is
 Not yet done: tensor cores for the radial MLP and linears, several atoms
 per block to reuse weights, the skip connection, the product block,
 readout and the force backward.
+
+## The whole forward pass (energy) in one kernel (`megakernel/codegen_full.py`)
+
+One cooperative launch computes the MACE energy from positions, elements and
+receiver-sorted edges: per-edge geometry (unit vector, spherical harmonics,
+Bessel x cutoff) inside the kernel, both interaction blocks, both symmetric
+contractions (U-tensor nonzeros baked into the source, element-dependent
+weights), skip connections, readouts and the per-structure energy sum, with
+two grid-wide barriers. Checked against MACE's float32 forward and the
+float64 unrolled reference (`reference_full.py`);
+`results/mlip/megakernel/check_full_v0.csv`. Energy only (no forces yet),
+fp32 CUDA cores.
+
+| Input | Atoms | Rel. error vs fp64 (MACE fp32) | One kernel (ms) | e3nn + CUDA graph (ms) | cueq fused, eager (ms) | cueq kernel time, 222 kernels (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| aspirin x8 | 168 | 6.0e-7 (3.8e-7) | 0.225 | 2.01 | 13.85 | 0.61 |
+| aspirin x32 | 672 | 8.2e-7 (4.5e-7) | 0.652 | 6.00 | 10.12 | 0.92 |
+| aspirin x128 | 2,688 | 8.5e-7 (4.3e-7) | 2.438 | 21.95 | 10.34 | 2.20 |
+| water | 300 | 5.6e-7 (2.8e-7) | 0.847 | 5.23 | 10.46 | 1.00 |
+| Si diamond | 512 | 7.3e-8 (1.1e-7) | 0.825 | 5.95 | 14.10 | 0.99 |
+| water | 3,000 | 7.0e-7 (7.6e-8) | 6.077 | 46.15 | 10.27 | 6.12 |
+| Si diamond | 4,096 | 1.3e-6 (2.1e-7) | 4.883 | 43.64 | 10.77 | 5.02 |
+
+Against the fastest runnable energy-only baseline the single kernel is 6-9x
+faster below 1,000 atoms and 1.7-2.2x faster at 3,000-4,000 atoms; it is
+also below the summed kernel time of the 222 cuEquivariance kernels (which
+cannot be replayed back to back) for small inputs and about equal at
+3,000-4,000 atoms. OpenEquivariance energy-only timings are not included
+yet. Next: the force backward.
