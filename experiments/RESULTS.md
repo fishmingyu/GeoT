@@ -116,6 +116,10 @@ and they never won an input; against the final oracle (with row blocks)
 they are 1.52x-3.36x slower (median 2.12x). Renumbering itself changes the
 oracle by -2% to +16% (median 1.00x on crystals, which are already in
 lattice order, 1.08x on random-position radius graphs, 1.12x on water).
+Small molecules are different: in the rMD17 batches of the transfer panel
+below (32 frames of 9-24-atom molecules as disconnected components) the
+16 x 16 block fill is 18-41%, and `tr_bsr16` is the oracle on 31 of 80
+inputs.
 
 **MoE.** On this GPU vLLM has no tuned table for E=256, N=512 (it ships one
 for H100 SXM only), so `fused_experts` falls back to its default config, which
@@ -220,28 +224,37 @@ than the seed. Both inherit the row-split weakness on skewed graphs
 transfer. At this model size and call budget the agents did not find the
 load-balancing schedule that captures the SpMM headroom.
 
-## Recheck: transfer from small OGB blocks
+## Transfer from small OGB blocks
 
 The transfer study on branch `codex-transfer-study` fits a static policy on
-six ogbn-products row blocks (512-8,192 destination rows) and reports its
-gap to the oracle over 28 declared candidates: 12.4% on six source-test
-blocks and 81.0% on molecular (rMD17) batches. Those candidates predate the
-row-block kernels, so `recheck_graph_shift.py` re-times the same 36 graphs
-x 5 widths (180 inputs) once with all 48 current variants (6,936 entries,
-all correct, none sharing the GPU):
+six ogbn-products row blocks (512-8,192 destination rows) and measures its
+gap to the per-input oracle on six source-test blocks, molecular (rMD17)
+batches and relational (RelBench rel-f1) foreign-key graphs: 36 graphs x 5
+widths = 180 inputs. Its first session used 28 candidates, which predate the
+row-block, tensor-core BSR and PyG variants. `recheck_graph_shift.py`
+re-timed the panel once with all 48 variants, then the full protocol
+(`bench_graph_shift.py`: three shuffled rounds, fresh tensors per round,
+correctness every round) was rerun with all 48 (25,920 entries, none
+sharing the GPU):
 
-| Candidate set | Fit-selected policy | Source-test gap | Molecular gap | Relational gap |
-| --- | --- | --- | --- | --- |
-| 28 declared | `tr_seg_pr_c32_f32` | 0.123 | 0.820 | 0.165 |
-| all 48 | `tr_seg_pr_c32_f32` | 0.139 | 1.354 | 0.165 |
+| Candidates | Run | Fit-selected policy | Source-test gap | Molecular gap | Relational gap |
+| --- | --- | --- | --- | --- | --- |
+| 28 | earlier session, 3 rounds | `tr_seg_pr_c32_f32` | 0.124 | 0.810 | 0.169 |
+| 28 | recheck, 1 round | `tr_seg_pr_c32_f32` | 0.123 | 0.820 | 0.165 |
+| 48 | recheck, 1 round | `tr_seg_pr_c32_f32` | 0.139 | 1.354 | 0.165 |
+| 48 | full protocol, 3 rounds | `tr_seg_pr_c32_f32` | 0.140 | 1.358 | 0.171 |
 
-The study's numbers reproduce in this independent single-round run (12.3%
-and 82.0%). With row blocks available the source fit still picks the
-nnz-split segment kernel, since a few thousand rows give row blocks too few
-programs, while row blocks are much faster on the molecular batches: the
-transferred choice falls 2.35x behind the oracle there. The near-universal
-row-block result above holds for whole graphs; on small row blocks the best
-schedule changes, so the selection problem remains.
+The fit picks the same nnz-split segment kernel in every run. The added
+candidates mainly make the molecular oracle faster: there it is a
+tensor-core BSR kernel on 31 of 80 inputs and a row-block kernel on another
+31 (BSR wins no OGB or relational input), so the transferred choice is 2.36x
+behind the oracle. In the row-length control (same blocks, column stream and
+tensors; row lengths permuted or equalized) the fixed kernel's gap goes from
+14.0% (observed) and 13.3% (permuted) to 41.9% (balanced) while its own
+latency changes by 0.1%. The near-universal row-block result above holds
+for whole graphs; on small row blocks and small molecules the best schedule
+changes, so the selection problem remains. The paper draft on that branch
+reports the 48-candidate run.
 
 ## What this says about the plan
 
@@ -251,8 +264,8 @@ schedule changes, so the selection problem remains.
    blocks a single configuration is within 5-6% of the oracle on whole
    graphs and drift between families drops to 2-5%. This does not hold for
    small row blocks: a policy fit on 512-8,192-row ogbn-products blocks picks
-   an nnz-split kernel and loses 2.35x on molecular batches (see the
-   recheck above). What is left comes from the one graph that does
+   an nnz-split kernel and loses 2.36x on molecular batches (see the
+   transfer section above). What is left comes from the one graph that does
    not fit in L2: the best kernel for ogbn-products alone (a plain row
    split) loses 60% on atom graphs and 4.7x on bipartite graphs. A small
    portfolio (K = 4) covers 95% of inputs.
