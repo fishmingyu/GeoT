@@ -232,13 +232,30 @@ def _heavy_chunk_kernel(chunk_row, chunk_start, chunk_end, col, val, x, out, F,
     tl.atomic_add(out + r.to(tl.int64) * F + f, acc, mask=fm, sem="relaxed")
 
 
-def rowblock_plan(rowptr, heavy: int = 512, chunk: int = 256):
-    """Visiting order of light rows (decreasing degree) and chunk lists of heavy rows."""
+def rowblock_plan(rowptr, heavy: int | None = None, chunk: int | None = None, window: int | None = None):
+    """Visiting order of light rows and chunk lists of heavy rows.
+
+    heavy: rows with more nonzeros are split into `chunk`-sized pieces. The
+    default adapts to the graph, max(128, 4 x mean degree), so near-regular
+    graphs (atoms) are never split while the long tail of skewed graphs is
+    spread over many programs instead of a few straggling row blocks.
+    window: sort by degree only within windows of this many consecutive rows
+    (keeps the original row locality); None sorts globally.
+    """
     deg = torch.diff(rowptr)
-    rows = torch.arange(deg.numel(), device=rowptr.device)
+    n = deg.numel()
+    if heavy is None:
+        mean = float(rowptr[-1].item()) / max(n, 1)
+        heavy = max(128, int(4 * mean))
+    chunk = chunk or max(64, heavy // 2)
+    rows = torch.arange(n, device=rowptr.device)
     light = deg <= heavy
-    lrows = rows[light]
-    order = lrows[torch.argsort(deg[light], descending=True, stable=True)]
+    lrows, ldeg = rows[light], deg[light]
+    if window:
+        key = (lrows // window) * (heavy + 1) + (heavy - ldeg)  # window-major, then decreasing degree
+        order = lrows[torch.argsort(key, stable=True)]
+    else:
+        order = lrows[torch.argsort(ldeg, descending=True, stable=True)]
     hrows = rows[~light]
     nch = (deg[~light] + chunk - 1) // chunk
     crow = torch.repeat_interleave(hrows, nch)

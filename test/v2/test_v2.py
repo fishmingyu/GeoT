@@ -230,6 +230,7 @@ def test_rowblock_spmm_with_heavy_rows():
     g = G.from_coo("heavy_rows", "test", row, col, 4000, 3000)
     assert g.degrees().max() > 512
     names = [f"tr_rowblock_r{r}_k{k}_f{f}" for r, k in ((16, 8), (16, 16), (8, 16)) for f in (32, 64)]
+    names += ["tr_rowblock_w4k_r16_k8_f32", "tr_rowblock_w4k_r16_k16_f32"]
     df = run_workload(SpMMWorkload(), records([g], (40, 64)), variant_names=names, warmup=1, reps=3, verbose=False)
     ran = df[df.status != "unsupported"]
     assert len(ran) > 0 and (ran.status == "ok").all(), ran[["variant", "status"]].to_string()
