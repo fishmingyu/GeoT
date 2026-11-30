@@ -26,9 +26,10 @@ at::Tensor csr_gws_cuda_fwd_impl(at::Tensor indptr, at::Tensor indices,
   // convert dtype to int32
   at::Tensor indptr_int = indptr.to(torch::kInt32);
   at::Tensor indices_int = indices.to(torch::kInt32);
-  auto max_index = indptr.size(0);
+  // one output row per CSR row (indptr has n_rows + 1 entries)
+  auto n_rows = indptr.size(0) - 1;
   auto output_shape = src.sizes().vec();
-  output_shape[0] = max_index;
+  output_shape[0] = n_rows;
   auto output = torch::zeros(output_shape, src.options());
   csr_gws_cuda(indptr_int, indices_int, weight, src, output);
   return output;

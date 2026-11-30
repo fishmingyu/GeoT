@@ -30,11 +30,7 @@ def csr_gws(csrptr: torch.Tensor, csrind: torch.Tensor, weight: torch.Tensor,
 @torch.library.register_fake("geot::csr_gws")
 def _(csrptr: torch.Tensor, csrind: torch.Tensor, weight: torch.Tensor, 
       src: torch.Tensor,) -> torch.Tensor:
-    ctx = torch.library.get_ctx()
-    dst_node = ctx.new_dynamic_size()
-    shape = [dst_node, src.shape[1]]
-    out = torch.zeros(shape, dtype=src.dtype, device=src.device)
-    return out
+    return src.new_empty((csrptr.shape[0] - 1, src.shape[1]))
 
 # def setup_context(ctx, inputs, output) -> torch.Tensor:
 #     csrptr, csrind, weight, src = inputs

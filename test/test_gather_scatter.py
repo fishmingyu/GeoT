@@ -21,8 +21,7 @@ def test_gather_scatter():
     sorted_index = torch.argsort(dst_index)
     dst_index = dst_index[sorted_index]
     src = torch.rand(src_size, feature_size).to("cuda")
-    reduce = 'sum'
-    out = geot.gather_scatter(src_index, dst_index, src, reduce)
+    out = geot.gather_scatter(src_index, dst_index, src)
     ref = ref_spmm(src_index, dst_index, src)
     assert torch.allclose(out, ref, atol=1e-4)
 
