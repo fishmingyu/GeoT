@@ -54,17 +54,27 @@ def time_kernel(
     max_total_ms: float = 2000.0,
     flush: bool = True,
     device: torch.device | None = None,
+    min_warmup_ms: float = 0.0,
 ) -> Timing:
     """Time a zero-argument callable that launches GPU work.
 
     `fn` must not allocate inputs or do host-side setup; build those once
-    outside and close over them. `reps` is capped so that a slow kernel does
+    outside and close over them. `min_warmup_ms` keeps calling `fn` for that
+    long before timing: the first measurement after the GPU idles can be
+    30% slow while clocks ramp up. `reps` is capped so that a slow kernel does
     not exceed roughly `max_total_ms` of timed work.
     """
     device = device or torch.device("cuda")
     for _ in range(max(warmup, 1)):
         fn()
     torch.cuda.synchronize(device)
+    if min_warmup_ms > 0:  # keep the GPU busy until clocks and caches settle
+        import time as _time
+        t_end = _time.monotonic() + min_warmup_ms / 1e3
+        while _time.monotonic() < t_end:
+            for _ in range(8):
+                fn()
+            torch.cuda.synchronize(device)
 
     # Estimate one call to cap the repetition count for slow kernels.
     s, e = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)

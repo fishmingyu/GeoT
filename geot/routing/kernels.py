@@ -84,11 +84,39 @@ def _routed_attn_kernel(q, k, v, units, part_o, part_m, part_l,
     tl.store(part_l + o + gg, l_i)
 
 
+@triton.jit
+def _merge_kernel(part_o, part_m, part_l, out, S, G: tl.constexpr, GP: tl.constexpr, D: tl.constexpr):
+    bh = tl.program_id(0)
+    gg = tl.arange(0, GP)
+    dd = tl.arange(0, D)
+    m = tl.full((GP,), float("-inf"), tl.float32)
+    for s in range(S):
+        m = tl.maximum(m, tl.load(part_m + (bh * S + s) * GP + gg))
+    l_sum = tl.zeros((GP,), tl.float32)
+    acc = tl.zeros((GP, D), tl.float32)
+    for s in range(S):
+        w = tl.exp(tl.load(part_m + (bh * S + s) * GP + gg) - m)
+        l_sum += w * tl.load(part_l + (bh * S + s) * GP + gg)
+        acc += w[:, None] * tl.load(part_o + ((bh * S + s) * GP + gg)[:, None] * D + dd[None, :])
+    o = acc / l_sum[:, None]
+    tl.store(out + (bh * G + gg)[:, None] * D + dd[None, :], o.to(out.dtype.element_ty), mask=(gg < G)[:, None])
+
+
 def routed_decode_attention(q, k, v, units, unit: int, sink: int = 64, recent: int = 64,
-                            block_tokens: int = 64, splits: int | None = None, num_warps: int = 4):
-    """Attention of q over the always-on tokens and the tokens of `units` [B, Hkv, n_sel]."""
+                            block_tokens: int | None = None, splits: int | None = None,
+                            num_warps: int | None = None, num_stages: int = 3, programs_per_sm: int = 2):
+    """Attention of q over the always-on tokens and the tokens of `units` [B, Hkv, n_sel].
+
+    Defaults come from a sweep on H100 PCIe (experiments/seg_routing/tune_routed_kernel.py):
+    128-token tiles with 8 warps when there are few (sequence, KV head) pairs, else
+    32-token tiles with 4 warps; 3 pipeline stages; about 2 programs per SM.
+    """
     B, Hq, D = q.shape
     _, L, H, _ = k.shape
+    if block_tokens is None:
+        block_tokens = 128 if B * H < 32 else 32
+    if num_warps is None:
+        num_warps = 8 if block_tokens >= 128 else 4
     G = Hq // H
     GP = max(16, triton.next_power_of_2(G))
     n_sel = units.shape[-1]
@@ -96,7 +124,7 @@ def routed_decode_attention(q, k, v, units, unit: int, sink: int = 64, recent: i
     n_tiles = triton.cdiv(total, block_tokens)
     if splits is None:  # enough programs to fill the GPU
         sms = torch.cuda.get_device_properties(q.device).multi_processor_count
-        splits = max(1, min(n_tiles, triton.cdiv(2 * sms, B * H)))
+        splits = max(1, min(n_tiles, triton.cdiv(programs_per_sm * sms, B * H)))
     tiles_per_split = triton.cdiv(n_tiles, splits)
     splits = triton.cdiv(n_tiles, tiles_per_split)
     part_o = torch.empty(B, H, splits, GP, D, device=q.device, dtype=torch.float32)
@@ -105,11 +133,10 @@ def routed_decode_attention(q, k, v, units, unit: int, sink: int = 64, recent: i
     _routed_attn_kernel[(B, H, splits)](
         q, k, v, units, part_o, part_m, part_l, L, n_sel, sink, recent, 1.0 / math.sqrt(D),
         k.stride(0), k.stride(1), k.stride(2), H=H, G=G, GP=GP, D=D, U=unit, BT=block_tokens,
-        TILES_PER_SPLIT=tiles_per_split, num_warps=num_warps)
-    m = part_m.amax(2, keepdim=True)
-    w = torch.exp(part_m - m)
-    out = (part_o * w[..., None]).sum(2) / (part_l * w).sum(2)[..., None]
-    return out[:, :, :G].reshape(B, Hq, D).to(q.dtype)
+        TILES_PER_SPLIT=tiles_per_split, num_warps=num_warps, num_stages=num_stages)
+    out = torch.empty(B, Hq, D, device=q.device, dtype=q.dtype)
+    _merge_kernel[(B * H,)](part_o, part_m, part_l, out, splits, G=G, GP=GP, D=D, num_warps=4)
+    return out
 
 
 def reference_routed_attention(q, k, v, units, unit: int, sink: int = 64, recent: int = 64):

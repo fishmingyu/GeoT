@@ -46,7 +46,7 @@ from geot.routing import route_units, routed_decode_attention, unit_summaries  #
 
 def graph_time(fn, reps):
     g, _ = capture_graph(fn)
-    return time_kernel(g.replay, warmup=5, reps=reps).median_ms
+    return time_kernel(g.replay, warmup=5, reps=reps, min_warmup_ms=100).median_ms
 
 
 def bench_context(B, L, H, G, D, args, ws, dev, PS=16):
