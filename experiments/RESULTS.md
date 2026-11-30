@@ -12,11 +12,11 @@ with `bash experiments/run_all.sh`.
 | --- | --- |
 | GPU | 1x NVIDIA H100 PCIe 80GB. Clocks not locked (no root); `nvidia-smi` showed SM at the 1755 MHz maximum with no throttle reasons |
 | Ceilings | measured on this GPU: 1.86 TB/s HBM (device-to-device copy), 6.52 TB/s L2 read (L1-bypassing reads of a 16 MB working set; it falls to HBM speed beyond about 40 MB), 537-547 TFLOPS bf16 GEMM, 38 TFLOPS fp32 GEMM |
-| GPU exclusivity | before and after every measurement NVML is asked for other processes on the GPU; the runner waits for them to leave and retries, and E0 holds an exclusive `flock` on `results/gpu.lock` for the whole run. None of the 4,705 measurements below overlapped another GPU process. An earlier run that overlapped another benchmark was discarded |
-| CPU load | the SpMM run shared the 64-core host with CPU-bound agent jobs (load average about 30). Kernels that do not synchronise with the host reproduce within 1% across runs; GeoT's v1 CUDA ops call `.item()` and allocate their output on every call, so their times include host latency and moved by up to 1.6x between runs on small bipartite inputs |
+| GPU exclusivity | before and after every measurement NVML is asked for other processes on the GPU; the runner waits for them to leave and retries, and E0 holds an exclusive `flock` on `results/gpu.lock` for the whole run. None of the 5,353 measurements below overlapped another GPU process. An earlier run that overlapped another benchmark was discarded |
+| CPU load | the SpMM run shared the 64-core host with CPU-bound agent jobs (load average 27-30). Kernels that do not synchronise with the host reproduce within 1% across runs; GeoT's v1 CUDA ops call `.item()` and allocate their output on every call, so their times include host latency and moved by up to 1.6x between runs on small bipartite inputs |
 | Software | torch 2.9.0+cu128, Triton 3.5, vLLM 0.11.2, FlashInfer 0.5.2, PyG torch_sparse 0.6.18, GeoT v1 CUDA extension rebuilt for sm_90 |
 | Timing | L2 flushed before every repetition, warmup, per-repetition CUDA events, median of up to 30 repetitions. MoE and decode attention are timed as CUDA-graph replays (all 2,112 entries captured); SpMM is timed eagerly |
-| Correctness | every variant on every input is checked against an FP32 / FP64 reference before it is timed (graph replays too). All 4,705 timed entries passed |
+| Correctness | every variant on every input is checked against an FP32 / FP64 reference before it is timed (graph replays too). All 5,353 timed entries passed |
 | Metric | per input x, the oracle is the fastest correct variant. Gap = geomean over inputs of t(variant, x) / t(oracle, x), minus 1. p90 is the 90th percentile of that ratio |
 
 The oracle only ranges over the known variants listed per workload.
@@ -48,31 +48,54 @@ near-uniform routing.
 
 | Workload | Variants | Best single variant | Gap | p90 | Variants that win >= 1 input | K for 95% of inputs within 5% of oracle |
 | --- | --- | --- | --- | --- | --- | --- |
-| Graph SpMM | 36 | cuSPARSE CSR (GeoT CUDA COO: 0.400, p90 1.62) | 0.353 | 2.60 | 11 | 6 |
+| Graph SpMM | 45 | Triton degree-sorted row blocks, `tr_rowblock_r16_k8_f32` (cuSPARSE: 0.725) | 0.055 | 1.17 | 10 | 4 |
 | MoE expert FFN | 7 | vLLM fused_moe + H100-SXM tuned table | 0.002 | 1.01 | 5 | 1 |
 | Decode attention | 8 | FlashInfer, tensor-core decode | 0.012 | 1.04 | 4 | 2 |
 
-**Graph SpMM.** No library is close to the oracle, and the best choice
-changes with the degree distribution. Gaps on the 64 inputs in native node
-order:
+**Graph SpMM.** No library is close to the oracle. Gaps on the 64 inputs in
+native node order:
 
-| Graph family | Inputs | cuSPARSE CSR | PyG torch_sparse | GeoT CUDA COO | GeoT CUDA CSR | Best single variant on this family (gap) |
-| --- | --- | --- | --- | --- | --- | --- |
-| OGB (arxiv, products) | 8 | 0.221 | 2.35 | 0.146 | 0.184 | GeoT CUDA COO (0.146) |
-| Synthetic power-law | 16 | 0.132 | 4.23 | 0.166 | 0.213 | cuSPARSE (0.132) |
-| Skewed bipartite | 8 | 0.715 | 16.3 | 0.657 | 0.441 | GeoT CUDA CSR (0.441) |
-| Crystal supercells | 16 | 0.361 | 1.30 | 0.422 | 0.466 | Triton row-split, 4 rows / program (0.215) |
-| Radius / water | 16 | 0.431 | 1.15 | 0.551 | 0.675 | Triton row-split, 1 row / program (0.063) |
+| Graph family | Inputs | cuSPARSE CSR | PyG torch_sparse | GeoT CUDA COO | GeoT CUDA CSR | Row blocks (`r16_k8_f32`) | Best single variant on this family (gap) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| OGB (arxiv, products) | 8 | 0.420 | 2.89 | 0.296 | 0.345 | 0.014 | row blocks (0.014) |
+| Synthetic power-law | 16 | 0.264 | 4.84 | 0.279 | 0.337 | 0.128 | row blocks (0.128) |
+| Skewed bipartite | 8 | 0.820 | 17.3 | 0.607 | 0.343 | 0.451 | GeoT CUDA CSR (0.343) |
+| Crystal supercells | 16 | 0.855 | 2.14 | 0.934 | 0.996 | 0.002 | row blocks (0.002) |
+| Radius / water | 16 | 0.952 | 1.93 | 1.034 | 1.214 | 0.000 | row blocks (0.000) |
 
 PyG's default path (`torch_sparse`: one warp per row, no load balancing) is
-2.1x-17x slower than the oracle, worse the more skewed the degrees. The
-feature width matters as much as the graph: GeoT COO is the best single
-variant at F = 32 and 64 (gaps 0.32 and 0.25), cuSPARSE at F = 128 and 256
-(0.069 and 0.051). The same plain Triton row-split kernel
-(`tr_csr_row_r1_k64_f32`) beats cuSPARSE on ogbn-products by 1.10x (F = 256)
-to 1.96x (F = 32) and loses to it on ogbn-arxiv by 1.23x (F = 32) to 1.92x
-(F = 128). The Triton nnz-split families (GeoT-style PR / SR segment
-reduction) mainly add coverage for skewed bipartite inputs.
+2-18x slower than the oracle, worse the more skewed the degrees.
+
+**A load-balanced row-block kernel captures most of the headroom.**
+`tr_rowblock_*` visits rows in order of decreasing degree, so the R rows of
+one program have similar lengths and a 2D [R, BK] tile of nonzeros is mostly
+full; it gathers BK rows of X per row per step with no atomics, and splits
+rows longer than 512 nonzeros into 256-nonzero chunks that a second kernel
+adds atomically. The visiting order is a schedule only; results land in the
+original rows. Against the best of the other 36 variants on the same input:
+
+| Graph family | Speedup of the new oracle, median (range) | Inputs where row blocks win | Oracle vs. no-reuse ceiling, before -> after |
+| --- | --- | --- | --- |
+| Crystal supercells | 1.35x (1.22-1.65x) | 16 / 16 | 0.71 -> 0.94 |
+| Radius / water | 1.35x (1.21-1.62x) | 16 / 16 | 0.67 -> 0.90 |
+| OGB | 1.11x (1.05-1.29x) | 8 / 8 | 0.32 -> 0.34 |
+| Synthetic power-law | 1.00x (up to 1.69x) | 6 / 16 | 0.42 -> 0.51 |
+| Skewed bipartite | 1.00x (up to 1.23x) | 2 / 8 | 0.41 -> 0.43 |
+
+Over all 64 native-order inputs the geomean speedup is 1.22x, and against
+cuSPARSE / GeoT CUDA the new oracle is about 1.65x faster (their gaps 0.65
+and 0.64). One configuration (R = 16, BK = 8, BF = 32) is within 5.5% of the
+oracle over all 96 inputs (p90 1.17) and is the best single variant at every
+feature width (gaps 0.13 / 0.08 / 0.07 / 0.05 at F = 32 / 64 / 128 / 256). It
+beats cuSPARSE by 1.26-2.01x on ogbn-arxiv and 1.13-2.00x on ogbn-products.
+It still loses on very low-degree rows (bipartite with mean degree 4: up to
+2.55x slower than the nnz-split segment kernels) and on some power-law graphs
+(1.05-1.28x behind GeoT or cuSPARSE), so a portfolio still needs K = 4
+variants for 95% coverage. The schedule costs 1.5-3.5 ms to build (sorting
+rows by degree and listing chunks, several host round trips): 13-23 SpMM
+calls on the 32k-170k-row graphs, 0.19 calls on ogbn-products. It is built
+once per graph and amortised over GNN layers and epochs, or over the steps
+between neighbour-list rebuilds in MD.
 
 **A structure-specialised kernel that did not pay off.** Atom graphs look
 like a fit for the cluster-pair idea of MD codes: renumber atoms along a
@@ -82,10 +105,12 @@ accuracy), so that a loaded slice of X serves 16 output rows. At 5-6 A
 cutoffs the blocks are too sparse for this: 6-10% of the entries of a
 nonzero 16 x 16 block are edges, so a loaded row of X is reused by only 1-1.6
 output rows. Where the BSR variants ran (48 inputs with block fill
->= 5%), their best was 1.06x-2.22x slower than the best other variant
-(median 1.46x), and they never won an input. Renumbering itself changes
-the oracle by -1% to +14% (median 1.00x on crystals, 1.03x on random-position
-radius graphs, 1.07x on water), because these graphs' X fits in L2.
+>= 5%), their best was 1.06x-2.22x slower than the best of the other
+variants available before row blocks were added
+and they never won an input; against the final oracle (with row blocks)
+they are 1.42x-3.29x slower (median 2.01x). Renumbering itself changes the
+oracle by -1% to +9% (median 1.00x on crystals, 1.04x on random-position
+radius graphs, 1.09x on water), because these graphs' X fits in L2.
 
 **MoE.** On this GPU vLLM has no tuned table for E=256, N=512 (it ships one
 for H100 SXM only), so `fused_experts` falls back to its default config, which
@@ -114,26 +139,25 @@ Medians per group, for the per-input oracle and the main libraries:
 
 | Workload, regime | Oracle vs. perfect-reuse ceiling | Oracle vs. no-reuse ceiling | Libraries (perfect-reuse ceiling) |
 | --- | --- | --- | --- |
-| SpMM, crystals (X fits in L2) | 0.22 | 0.71 | cuSPARSE 0.16, GeoT 0.15, PyG 0.09 |
-| SpMM, radius / water (X fits in L2) | 0.20 | 0.68 | cuSPARSE 0.13, GeoT 0.13, PyG 0.09 |
-| SpMM, synthetic power-law | 0.23 | 0.40 | cuSPARSE 0.18, GeoT 0.22, PyG 0.04 |
-| SpMM, skewed bipartite | 0.26 | 0.41 | cuSPARSE 0.17, GeoT 0.15, PyG 0.02 |
-| SpMM, OGB | 0.18 | 0.32 | cuSPARSE 0.11, GeoT 0.15, PyG 0.04 |
+| SpMM, crystals (X fits in L2) | 0.29 | 0.94 | cuSPARSE 0.16, GeoT 0.15, PyG 0.09 |
+| SpMM, radius / water (X fits in L2) | 0.27 | 0.93 | cuSPARSE 0.13, GeoT 0.14, PyG 0.09 |
+| SpMM, synthetic power-law | 0.26 | 0.51 | cuSPARSE 0.18, GeoT 0.22, PyG 0.04 |
+| SpMM, skewed bipartite | 0.27 | 0.43 | cuSPARSE 0.17, GeoT 0.17, PyG 0.02 |
+| SpMM, OGB | 0.21 | 0.34 | cuSPARSE 0.11, GeoT 0.15, PyG 0.04 |
 | MoE decode, T = 1 / 8 | 0.45 / 0.83 | | vLLM default 0.42 / 0.80 |
 | MoE decode, T = 32-256 | 0.94-0.96 | | vLLM default 0.94-0.96 |
 | MoE prefill, 1k / 4k / 8k tokens | 0.91 / 0.78 / 0.65 | | vLLM default 0.66 / 0.58 / 0.43 |
 | Attention, batch >= 64 | 0.71-0.99 | | FlashInfer TC 0.71-0.99 |
 | Attention, batch 1-16 | 0.09-0.88 (18-214 us per call) | | FlashInfer TC 0.09-0.88 |
 
-On the atom graphs the best known kernels already run at about 70% of the
-no-reuse ceiling. Beating that needs on-chip reuse of gathered rows, which
-the block-fill numbers above show is scarce at MLIP cutoffs, so the realistic
-headroom there is about 1.4-1.5x. On power-law, bipartite and OGB graphs the
-oracle reaches only 0.32-0.41 of the no-reuse ceiling: their X does not fit
-in L2 or their degrees are skewed, so locality and load balance still leave
-2.4x-3.1x. MoE decode at T >= 32 and attention at batch >= 64 run within 5-30%
-of the bandwidth ceiling; what is left there (MoE prefill GEMM efficiency,
-fixed per-call cost at tiny batches) does not depend on the input
+With the row-block kernel the atom graphs run at 0.90-0.94 of the no-reuse
+ceiling; going further needs on-chip reuse of gathered rows, which the block
+fill above shows is scarce at MLIP cutoffs. On power-law, bipartite and OGB
+graphs the oracle still reaches only 0.34-0.51 of that ceiling (2-2.9x left):
+ogbn-products' X does not fit in L2, and very low-degree rows waste most of a
+row-block tile. MoE decode at T >= 32 and attention at batch >= 64 run within
+5-30% of the bandwidth ceiling; what is left there (MoE prefill GEMM
+efficiency, fixed per-call cost at tiny batches) does not depend on the input
 distribution.
 
 ## E1 proxy: tune on A, measure on B
@@ -142,15 +166,17 @@ The real E1 lets a kernel agent optimise on distribution A. Here the "agent"
 is a perfect autotuner over the known variants: it picks the single best
 variant (or a K = 4 greedy-cover portfolio) on A and is evaluated on B.
 Drift = gap on B - gap on A. The plan's gate is drift > 0.15 on at least two
-workloads. SpMM targets include the Morton-renumbered atom graphs.
+workloads. SpMM targets include the Morton-renumbered atom graphs. Before
+the row-block kernel was added, the same SpMM pairs drifted by 0.15-0.27 (and
+4.2 on bipartite targets), because each family's best library differed.
 
 | Workload | A -> B | Single best on A | Gap A | Gap B | Gap B if tuned on B | Drift | K=4 portfolio from A: gap on B |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| SpMM | ogbn-products -> crystal / radius | Triton row-split | 0.001 | 0.148 | 0.148 | +0.147 | 0.148 |
-| SpMM | ogbn-products -> bipartite | Triton row-split | 0.001 | 4.233 | 0.441 | +4.232 | 4.233 |
-| SpMM | OGB -> crystal | GeoT CUDA COO | 0.146 | 0.420 | 0.208 | +0.274 | 0.108 |
-| SpMM | crystal -> OGB | Triton row-split | 0.208 | 0.411 | 0.146 | +0.203 | 0.078 |
-| SpMM | power-law -> crystal / radius | cuSPARSE | 0.132 | 0.391 | 0.148 | +0.259 | 0.199 |
+| SpMM | ogbn-products -> crystal / radius | row blocks, R = 8, BK = 16 | 0.007 | 0.520 | 0.001 | +0.512 | 0.520 |
+| SpMM | ogbn-products -> bipartite | row blocks, R = 8, BK = 16 | 0.007 | 0.570 | 0.343 | +0.562 | 0.570 |
+| SpMM | OGB -> crystal | row blocks, R = 16, BK = 8 | 0.014 | 0.002 | 0.002 | -0.012 | 0.002 |
+| SpMM | crystal -> OGB | row blocks, R = 16, BK = 8 | 0.002 | 0.014 | 0.014 | +0.012 | 0.014 |
+| SpMM | power-law -> crystal / radius | row blocks, R = 16, BK = 8 | 0.128 | 0.001 | 0.001 | -0.127 | 0.001 |
 | MoE | chat prefill -> code decode | vLLM + SXM table | 0.000 | 0.004 | 0.004 | +0.004 | 0.004 |
 | MoE | prefill -> decode | vLLM + SXM table | 0.000 | 0.004 | 0.004 | +0.003 | 0.004 |
 | MoE | code -> multilingual | vLLM + SXM table | 0.003 | 0.000 | 0.000 | -0.003 | 0.000 |
@@ -159,23 +185,27 @@ workloads. SpMM targets include the Morton-renumbered atom graphs.
 
 ## What this says about the plan
 
-1. **Graph SpMM is the only workload with drift.** Choices tuned on one graph
-   family lose 15-27% on another, and 5.2x on skewed bipartite graphs. A
-   K = 4 portfolio tuned on A only partly helps on B, so a portfolio has to be
-   built from inputs that span the families.
+1. **For SpMM, one good load-balanced kernel removes most of the drift.**
+   With only libraries and simple kernels, choices tuned on one graph family
+   lost 15-27% on another (5.2x on bipartite). With the row-block kernel a
+   single configuration is within 5.5% of the oracle overall; what drift is
+   left comes from tuning its block shape on one graph (R = 8, BK = 16 picked
+   on ogbn-products loses 51% on atom graphs) and from very low-degree rows,
+   where nnz-split kernels win by up to 2.5x. A small portfolio (K = 4)
+   covers 95% of inputs.
 2. **MoE and decode attention have neither drift nor headroom with today's
    kernels.** Both libraries already adapt per input (vLLM looks up configs
    by token count, FlashInfer plans split-KV per batch) and run near the
    bandwidth ceiling. The proxy cannot see drift that only an
    agent-specialised kernel would show, but there is little room left for
    one to use.
-3. **SpMM headroom is real but narrower than the perfect-reuse ceiling
-   suggests.** On MLIP-style atom graphs the best kernels are at about 70% of
-   what a row-by-row gather can reach, and the obvious specialisation
-   (cluster-pair blocks on tensor cores) loses at 5-6 A cutoffs. The larger
-   gap is on big or skewed graphs (OGB, power-law, bipartite: 2.4x-3.1x to the
-   no-reuse ceiling), which is the locality and load-balancing problem GeoT
-   v1 already works on.
+3. **The SpMM headroom was real and was mostly load balance.** A kernel that
+   schedules rows by degree is 1.22x faster than the best of 36 earlier
+   variants (1.35x on atom graphs, where it reaches 0.90-0.94 of the
+   no-reuse ceiling) and about 1.65x faster than cuSPARSE and GeoT's CUDA
+   kernels. The remaining 2-2.9x on OGB, power-law and bipartite graphs is
+   locality (X larger than L2) and very short rows. The cluster-pair
+   tensor-core kernel does not help at 5-6 A cutoffs.
 4. **Free win found on the way.** vLLM on H100 PCIe runs MoE with its default
    config because its tuned tables are keyed by exact device name; the SXM
    table recovers 15.5% on average (up to 1.52x on prefill).

@@ -175,3 +175,89 @@ def bsr_spmm(bptr, bcol, blocks, x, out, BS: int, BF: int, prec: str = "tf32x3",
     _bsr_kernel[grid](bptr, bcol, blocks, x, out, n_rows, x.shape[0], F,
                       BS=BS, BF=BF, PREC=prec, num_warps=num_warps, num_stages=num_stages)
     return out
+
+
+# --------------------------------------------------------------------------
+# Degree-sorted row blocks, for skewed degree distributions. Rows are visited
+# in order of decreasing degree, so the R rows of a program have similar
+# lengths and a 2D [R, BK] tile of nonzeros is mostly full; no atomics.
+# Rows longer than `heavy` nonzeros are split into fixed chunks handled by a
+# second kernel that atomically adds partial sums (their outputs are zeroed
+# first). The visiting order is a schedule only: results land in the
+# original rows.
+
+@triton.jit
+def _rowblock_kernel(order, rowptr, col, val, x, out, n_light, F,
+                     R: tl.constexpr, BK: tl.constexpr, BF: tl.constexpr):
+    pid = tl.program_id(0)
+    pid_f = tl.program_id(1)
+    ridx = pid * R + tl.arange(0, R)
+    rm = ridx < n_light
+    rows = tl.load(order + ridx, mask=rm, other=0)
+    start = tl.load(rowptr + rows, mask=rm, other=0)
+    lens = tl.load(rowptr + rows + 1, mask=rm, other=0) - start
+    f = pid_f * BF + tl.arange(0, BF)
+    fm = f < F
+    acc = tl.zeros((R, BF), dtype=tl.float32)
+    for k in range(0, tl.max(lens, axis=0), BK):
+        j = k + tl.arange(0, BK)
+        m = (j[None, :] < lens[:, None]) & rm[:, None]
+        e = start[:, None] + j[None, :]
+        c = tl.load(col + e, mask=m, other=0)
+        v = tl.load(val + e, mask=m, other=0.0)
+        xv = tl.load(x + c[:, :, None] * F + f[None, None, :],
+                     mask=m[:, :, None] & fm[None, None, :], other=0.0)
+        acc += tl.sum(v[:, :, None] * xv, axis=1)
+    tl.store(out + rows[:, None].to(tl.int64) * F + f[None, :], acc, mask=rm[:, None] & fm[None, :])
+
+
+@triton.jit
+def _heavy_chunk_kernel(chunk_row, chunk_start, chunk_end, col, val, x, out, F,
+                        BK: tl.constexpr, BF: tl.constexpr):
+    pid = tl.program_id(0)
+    pid_f = tl.program_id(1)
+    r = tl.load(chunk_row + pid)
+    s = tl.load(chunk_start + pid)
+    e = tl.load(chunk_end + pid)
+    f = pid_f * BF + tl.arange(0, BF)
+    fm = f < F
+    acc = tl.zeros((BF,), dtype=tl.float32)
+    for k in range(s, e, BK):
+        idx = k + tl.arange(0, BK)
+        m = idx < e
+        c = tl.load(col + idx, mask=m, other=0)
+        v = tl.load(val + idx, mask=m, other=0.0)
+        xv = tl.load(x + c[:, None] * F + f[None, :], mask=m[:, None] & fm[None, :], other=0.0)
+        acc += tl.sum(v[:, None] * xv, axis=0)
+    tl.atomic_add(out + r.to(tl.int64) * F + f, acc, mask=fm, sem="relaxed")
+
+
+def rowblock_plan(rowptr, heavy: int = 512, chunk: int = 256):
+    """Visiting order of light rows (decreasing degree) and chunk lists of heavy rows."""
+    deg = torch.diff(rowptr)
+    rows = torch.arange(deg.numel(), device=rowptr.device)
+    light = deg <= heavy
+    lrows = rows[light]
+    order = lrows[torch.argsort(deg[light], descending=True, stable=True)]
+    hrows = rows[~light]
+    nch = (deg[~light] + chunk - 1) // chunk
+    crow = torch.repeat_interleave(hrows, nch)
+    first = torch.cumsum(nch, 0) - nch
+    k = torch.arange(crow.numel(), device=rowptr.device) - torch.repeat_interleave(first, nch)
+    cstart = rowptr[crow] + k * chunk
+    cend = torch.minimum(cstart + chunk, rowptr[crow + 1])
+    return order, hrows, crow, cstart, cend
+
+
+def rowblock_spmm(plan, rowptr, col, val, x, out, R: int, BK: int, BF: int, num_warps: int = 4):
+    order, hrows, crow, cstart, cend = plan
+    F = out.shape[1]
+    nf = triton.cdiv(F, BF)
+    if order.numel():
+        _rowblock_kernel[(triton.cdiv(order.numel(), R), nf)](
+            order, rowptr, col, val, x, out, order.numel(), F, R=R, BK=BK, BF=BF, num_warps=num_warps)
+    if crow.numel():
+        out.index_fill_(0, hrows, 0.0)
+        _heavy_chunk_kernel[(crow.numel(), nf)](crow, cstart, cend, col, val, x, out, F,
+                                                BK=32, BF=BF, num_warps=4)
+    return out

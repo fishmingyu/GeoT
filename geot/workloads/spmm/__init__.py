@@ -198,6 +198,9 @@ class SpMMWorkload(Workload):
         for bs in (16, 32):
             for bf in (32, 64, 128):
                 vs.append(self._bsr_variant(bs, bf))
+        for r, bk in ((16, 8), (16, 16), (8, 16)):
+            for bf in (32, 64, 128):
+                vs.append(self._rowblock_variant(r, bk, bf))
         return vs
 
     @staticmethod
@@ -223,6 +226,17 @@ class SpMMWorkload(Workload):
         return Variant(f"tr_seg_pr_c{chunk}_f{bf}", build, family="triton:seg_pr",
                        requires=("triton",), supports=self._bf_ok(bf),
                        params={"chunk": chunk, "bf": bf})
+
+    def _rowblock_variant(self, r, bk, bf) -> Variant:
+        def build(inp: SpMMInput):
+            plan = tk.rowblock_plan(inp.rowptr)
+            out = torch.empty(inp.n_rows, inp.feat_dim, device=inp.x.device)
+            nw = 8 if r * bk * bf >= 8192 else 4
+            return lambda: tk.rowblock_spmm(plan, inp.rowptr, inp.col, inp.val, inp.x, out,
+                                            R=r, BK=bk, BF=bf, num_warps=nw)
+        return Variant(f"tr_rowblock_r{r}_k{bk}_f{bf}", build, family="triton:rowblock",
+                       requires=("triton",), supports=self._bf_ok(bf),
+                       params={"rows": r, "bk": bk, "bf": bf, "heavy": 512, "chunk": 256})
 
     def _bsr_variant(self, bs, bf, min_fill=0.05, max_bytes=4 << 30) -> Variant:
         def supports(inp: SpMMInput) -> bool:

@@ -217,3 +217,19 @@ def test_bsr_tensor_core_spmm_on_spatially_ordered_graph():
     df = run_workload(SpMMWorkload(), records([g], (48,)), variant_names=names, warmup=1, reps=3, verbose=False)
     ran = df[df.status != "unsupported"]
     assert len(ran) > 0 and (ran.status == "ok").all(), ran[["variant", "status"]].to_string()
+
+
+@cuda
+def test_rowblock_spmm_with_heavy_rows():
+    from geot.harness.runner import run_workload
+    from geot.workloads.spmm import SpMMWorkload, records
+    rng = np.random.default_rng(3)
+    # 4000 short rows plus two rows longer than the 512-nonzero heavy threshold
+    row = np.concatenate([rng.integers(0, 4000, 20000), np.zeros(2000, int), np.full(700, 7)])
+    col = rng.integers(0, 3000, row.size)
+    g = G.from_coo("heavy_rows", "test", row, col, 4000, 3000)
+    assert g.degrees().max() > 512
+    names = [f"tr_rowblock_r{r}_k{k}_f{f}" for r, k in ((16, 8), (16, 16), (8, 16)) for f in (32, 64)]
+    df = run_workload(SpMMWorkload(), records([g], (40, 64)), variant_names=names, warmup=1, reps=3, verbose=False)
+    ran = df[df.status != "unsupported"]
+    assert len(ran) > 0 and (ran.status == "ok").all(), ran[["variant", "status"]].to_string()
