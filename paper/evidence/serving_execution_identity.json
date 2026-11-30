@@ -1,0 +1,23 @@
+{
+  "decode": {
+    "ddot": {
+      "same_device_sections": true,
+      "same_host_ast": true,
+      "candidate_source_sha256": {
+        "kernel.py": "cde86436f49e83049eafd158b8dc84962d644ea1eb04d5ff2ddb7cd4b18291d7"
+      },
+      "archive_sha256": "3e04aa3b65a60b7137b336451831e54804ed1d6a964e141d7eebddce2f0722ab"
+    }
+  },
+  "moe": {
+    "ddot": {
+      "same_device_sections": true,
+      "same_host_ast": true,
+      "candidate_source_sha256": {
+        "kernel.py": "9c551ade79f19313da48cb57a7fcefbf600cf0354a125b8e69e31dcbeff425a7",
+        "packing.py": "4e9ff91e4392f6fb7604ba8dcaffbf1b6539bb714eb09be582c8550cfc470e6e"
+      },
+      "archive_sha256": "ef5057295ecdc835d447409bee602dd74e498e53135b8f765706f5026bdf6751"
+    }
+  }
+}

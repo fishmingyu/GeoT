@@ -1,0 +1,37 @@
+{
+  "validation": {
+    "dataset": "rmanluo/RoG-webqsp",
+    "revision": "c0632533135a06f8c5d536b420deec5fcb5c58f3",
+    "split": "validation",
+    "sample": 8,
+    "encoder": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "max_facts": 160,
+    "files": {
+      "validation-00000-of-00001-6ee6adc5b154643a.parquet": "8355b852e5aae75197d4220031f88a6b7627dfd457383edf29c7f9b9a92a272d"
+    }
+  },
+  "test": {
+    "dataset": "rmanluo/RoG-webqsp",
+    "revision": "c0632533135a06f8c5d536b420deec5fcb5c58f3",
+    "split": "test",
+    "sample": 256,
+    "encoder": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "max_facts": 160,
+    "files": {
+      "test-00000-of-00002-9ee8d68f7d951e1f.parquet": "3e756abdcdf944e72fb7408ff670ff33d030c1a81413338478904e8b07c64235",
+      "test-00001-of-00002-773a7b8213e159f5.parquet": "0f7b81b759a0c0a7e675f567b7b378687c849d5aeb75cd50409de80b1c5b0a83"
+    }
+  },
+  "long": {
+    "dataset": "rmanluo/RoG-webqsp",
+    "revision": "c0632533135a06f8c5d536b420deec5fcb5c58f3",
+    "split": "test",
+    "sample": 64,
+    "encoder": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "max_facts": 512,
+    "files": {
+      "test-00000-of-00002-9ee8d68f7d951e1f.parquet": "3e756abdcdf944e72fb7408ff670ff33d030c1a81413338478904e8b07c64235",
+      "test-00001-of-00002-773a7b8213e159f5.parquet": "0f7b81b759a0c0a7e675f567b7b378687c849d5aeb75cd50409de80b1c5b0a83"
+    }
+  }
+}

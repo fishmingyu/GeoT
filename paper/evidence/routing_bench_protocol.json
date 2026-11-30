@@ -1,0 +1,25 @@
+{
+  "seed": 731,
+  "n_per_domain": 8,
+  "tokens": 32,
+  "reps": 30,
+  "warmup": 5,
+  "timing_mode": "require_graph",
+  "traces": {
+    "qwen35_35b_a3b_chat.npz": "5832cd2bd656ecac9ad5d45354386f231763862567108b8e1ccc7a1db5817078",
+    "qwen35_35b_a3b_code.npz": "f0b8596815d4772cbf043bc726c6395d1007b430ffae3dcb8d3d9ff907916850",
+    "qwen35_35b_a3b_math.npz": "8e31bc30e157e97460bcc88d23bd57f99818381864bcd53f4f763f3f220f0534",
+    "qwen35_35b_a3b_multilingual.npz": "f3a80051927730eff2dab229f4d7c1a0d56fd3e5c36242cc3e621126ec2650cf"
+  },
+  "gpu": "NVIDIA H100 PCIe",
+  "torch": "2.9.0+cu128",
+  "candidates": [
+    "vllm_fused_experts",
+    "vllm_fused_experts_h100sxm_table",
+    "vllm_fused_experts_m16_n64_k128",
+    "vllm_fused_experts_m32_n64_k64",
+    "vllm_fused_experts_m64_n128_k64",
+    "vllm_fused_experts_m128_n128_k64",
+    "torch_grouped_mm"
+  ]
+}

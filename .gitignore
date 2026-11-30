@@ -12,6 +12,7 @@ benchmark_mtx
 __MACOSX
 .pytest_cache
 *.txt
+!experiments/agents/*_task.txt
 results/
 data/traces/
 data/ogb/

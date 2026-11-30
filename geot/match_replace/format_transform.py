@@ -1,9 +1,10 @@
 import torch
 import torch.fx
-from ..triton.coo_to_csr import coo_to_hist_wrapper
 
 @torch.library.custom_op("geot::coo_to_csr", mutates_args=())
 def coo_to_csr(coo_row: torch.Tensor) -> torch.Tensor:
+    from ..triton.coo_to_csr import coo_to_hist_wrapper
+
     coo_row = coo_row.to(torch.int32)
     
     nrow = coo_row.max() + 1

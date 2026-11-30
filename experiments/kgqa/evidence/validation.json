@@ -1,0 +1,223 @@
+{
+  "run": {
+    "model": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "panel_sha256": "d0085c67d178f77a9c3d5632f034ce2030959380fc87ab01467c682a55549631",
+    "cap": 3072,
+    "max_new_tokens": 24,
+    "batch": 2,
+    "arms": [
+      "dense",
+      "triple",
+      "incidence",
+      "rewired",
+      "closed_book"
+    ],
+    "n": 2,
+    "torch": "2.9.0+cu128",
+    "gpu": "NVIDIA H100 PCIe",
+    "verify": true
+  },
+  "rows": [
+    {
+      "id": "WebQTrn-1603",
+      "arm": "closed_book",
+      "length": 51,
+      "reference": {
+        "cosine": 0.9999520778656006,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.999751627445221,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9999018907546997,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "People's Republic of China (communist single-party state)"
+    },
+    {
+      "id": "WebQTrn-1603",
+      "arm": "dense",
+      "length": 2852,
+      "reference": {
+        "cosine": 0.9999135136604309,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9998695850372314,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9998227953910828,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Communist state"
+    },
+    {
+      "id": "WebQTrn-1603",
+      "arm": "incidence",
+      "length": 2852,
+      "reference": {
+        "cosine": 0.9995800852775574,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9999520778656006,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9999009370803833,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "The form of government in China is a unitary sovereign state with a multi-level administrative division system, where the central government"
+    },
+    {
+      "id": "WebQTrn-1603",
+      "arm": "rewired",
+      "length": 2852,
+      "reference": {
+        "cosine": 0.9998703598976135,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9999455213546753,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9999614357948303,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "China is a socialist state, and more specifically, the Chinese Ministry of Foreign Affairs is a governmental jurisdictional office located in"
+    },
+    {
+      "id": "WebQTrn-1603",
+      "arm": "triple",
+      "length": 2852,
+      "reference": {
+        "cosine": 0.9995757341384888,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9998458027839661,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9998835921287537,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Communist state"
+    },
+    {
+      "id": "WebQTrn-206",
+      "arm": "closed_book",
+      "length": 48,
+      "reference": {
+        "cosine": 0.9995909929275513,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9998694658279419,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.999823808670044,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Lionel Messi"
+    },
+    {
+      "id": "WebQTrn-206",
+      "arm": "dense",
+      "length": 954,
+      "reference": {
+        "cosine": 0.9993772506713867,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9997991323471069,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9997901916503906,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Cristiano Ronaldo"
+    },
+    {
+      "id": "WebQTrn-206",
+      "arm": "incidence",
+      "length": 954,
+      "reference": {
+        "cosine": 0.9994476437568665,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9998229742050171,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9997906684875488,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Cristiano Ronaldo"
+    },
+    {
+      "id": "WebQTrn-206",
+      "arm": "rewired",
+      "length": 954,
+      "reference": {
+        "cosine": 0.9998667240142822,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9997888207435608,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.999890148639679,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Premier League Golden Boot"
+    },
+    {
+      "id": "WebQTrn-206",
+      "arm": "triple",
+      "length": 954,
+      "reference": {
+        "cosine": 0.999741792678833,
+        "same_top1": true,
+        "decode": [
+          {
+            "cosine": 0.9998990893363953,
+            "same_top1": true
+          },
+          {
+            "cosine": 0.9998965859413147,
+            "same_top1": true
+          }
+        ]
+      },
+      "text": "Robin van Persie"
+    }
+  ]
+}

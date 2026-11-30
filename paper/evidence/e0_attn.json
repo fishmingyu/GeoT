@@ -1,0 +1,177 @@
+{
+  "workload": "attn",
+  "args": {
+    "workload": "attn",
+    "out": "results/v2/e0_attn",
+    "seed": 0,
+    "reps": 30,
+    "warmup": 5,
+    "variants": null,
+    "no_synthetic": false,
+    "model": "Qwen/Qwen3.5-35B-A3B",
+    "exclusive_wait": 900.0,
+    "cuda_graph": "prefer",
+    "scale": "small",
+    "feat": [
+      32,
+      64,
+      128,
+      256
+    ],
+    "ogb": null,
+    "data_root": "data/ogb",
+    "crystals": false,
+    "trace": null,
+    "phase": [
+      "prefill",
+      "decode"
+    ],
+    "tokens": null,
+    "layers": null,
+    "per_setting": 2,
+    "source": [
+      "sharegpt",
+      "swe-agent"
+    ],
+    "tokenizer": "/mnt/conda/huggingface/hub/models--Qwen--Qwen3.5-35B-A3B/snapshots/59d61f3ce65a6d9863b86d2e96597125219dc754/",
+    "n_requests": 4000,
+    "per_source": 20,
+    "max_batch": 256,
+    "max_kv_tokens": 2000000,
+    "batch_caps": [
+      1,
+      4,
+      16,
+      64,
+      256
+    ]
+  },
+  "clock": {
+    "gpu": "NVIDIA H100 PCIe",
+    "sm_clock_mhz": "1740",
+    "sm_clock_max_mhz": "1755",
+    "app_clock_mhz": "1755",
+    "throttle_reasons": "0x0000000000000004",
+    "note": "lock with `sudo nvidia-smi -lgc <f>,<f>` for paper numbers"
+  },
+  "n_inputs": 40,
+  "n_variants": 8,
+  "best_static": {
+    "variant": "flashinfer_tc",
+    "n": 40,
+    "fail_rate": 0.0,
+    "gap": 0.012153122871201294,
+    "p90_ratio": 1.0442852703991574,
+    "max_ratio": 1.0609236886688957,
+    "within_5pct": 0.925
+  },
+  "variants": {
+    "flashinfer": {
+      "family": "flashinfer",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.4569043692354642,
+      "p90_ratio": 2.127831193724545,
+      "max_ratio": 2.268590603454187,
+      "within_5pct": 0.0
+    },
+    "flashinfer_nosplit": {
+      "family": "flashinfer",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.45277461260414587,
+      "p90_ratio": 2.08066088590381,
+      "max_ratio": 2.2688001726500544,
+      "within_5pct": 0.025
+    },
+    "flashinfer_tc": {
+      "family": "flashinfer",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.012153122871201294,
+      "p90_ratio": 1.0442852703991574,
+      "max_ratio": 1.0609236886688957,
+      "within_5pct": 0.925
+    },
+    "flashinfer_tc_nosplit": {
+      "family": "flashinfer",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 1.2640231325453986,
+      "p90_ratio": 7.99658754826877,
+      "max_ratio": 10.850882980138342,
+      "within_5pct": 0.225
+    },
+    "vllm_fa2": {
+      "family": "flash_attn",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.2643899064203581,
+      "p90_ratio": 1.5834467801824998,
+      "max_ratio": 1.6591591894731883,
+      "within_5pct": 0.0
+    },
+    "vllm_fa2_nosplit": {
+      "family": "flash_attn",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.26567261538745357,
+      "p90_ratio": 1.5976410141902442,
+      "max_ratio": 1.6659158228085407,
+      "within_5pct": 0.0
+    },
+    "vllm_fa3": {
+      "family": "flash_attn",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 0.04079565345098235,
+      "p90_ratio": 1.0931379719909606,
+      "max_ratio": 1.1315068991230897,
+      "within_5pct": 0.625
+    },
+    "vllm_fa3_nosplit": {
+      "family": "flash_attn",
+      "n": 40,
+      "fail_rate": 0.0,
+      "gap": 1.1309270941314855,
+      "p90_ratio": 7.272194042473812,
+      "max_ratio": 9.348360745985874,
+      "within_5pct": 0.275
+    }
+  },
+  "cover_curve": [
+    {
+      "k": 1,
+      "added": "flashinfer_tc",
+      "coverage": 0.925,
+      "gap": 0.012153122871201294,
+      "p90_ratio": 1.0442852703991574
+    },
+    {
+      "k": 2,
+      "added": "vllm_fa3",
+      "coverage": 1.0,
+      "gap": 0.0009530085342335237,
+      "p90_ratio": 1.0000290905682445
+    }
+  ],
+  "k_for_95pct_within_5pct": 2,
+  "n_without_oracle": 0,
+  "n_contended": 0,
+  "timing_modes": {
+    "flashinfer": "graph",
+    "flashinfer_nosplit": "graph",
+    "flashinfer_tc": "graph",
+    "flashinfer_tc_nosplit": "graph",
+    "vllm_fa2": "graph",
+    "vllm_fa2_nosplit": "graph",
+    "vllm_fa3": "graph",
+    "vllm_fa3_nosplit": "graph"
+  },
+  "oracle_winner_counts": {
+    "flashinfer_tc": 23,
+    "flashinfer_tc_nosplit": 3,
+    "vllm_fa3": 13,
+    "vllm_fa3_nosplit": 1
+  }
+}

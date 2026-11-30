@@ -1,0 +1,14 @@
+{
+  "task_digest": "e0cd501a1dc411c78ca30eef62319b2c466aab2a4222803df061cc78156e5dcc",
+  "candidates": [
+    {
+      "name": "ddot_30b",
+      "path": "ddot_30b.py",
+      "sha256": "fa3b0dc485506220a645937184ebab1863bed75b7b25692695778460f51a93fe",
+      "source_us": 137.06090140971872,
+      "outcome": "generated"
+    }
+  ],
+  "public_result": "no native acceptance; common seed fallback",
+  "public_sha256": "b60f101ae4162e71f29cfa155fa763cf836f2d0cc4556528bf134cd7ea34f918"
+}

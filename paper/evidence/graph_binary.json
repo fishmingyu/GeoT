@@ -1,0 +1,7 @@
+{
+  "graph_table": "graph_shift.csv.gz",
+  "extension": "geot/_C.so",
+  "sha256_at_measurement": "d74179b4cf14ec233ea8bbf8a7d717d3f603398264c9c108d819b854943e6ac8",
+  "subsequent_corrected_sha256": "2d0dd30a5b507877b91b30f457963636290023541b014df8aab74eb91c60d125",
+  "measurement_note": "The original CSR extension allocated one extra output row. The benchmark sliced it to the documented output size before checking or timing. The rebuilt extension allocates the documented size."
+}

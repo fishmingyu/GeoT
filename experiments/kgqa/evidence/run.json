@@ -1,0 +1,19 @@
+{
+  "model": "Qwen/Qwen2.5-7B-Instruct",
+  "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+  "panel_sha256": "8308488854d5614e63d563633c3707c559772b77e4c7e42ac377d95a4f016b59",
+  "cap": 3072,
+  "max_new_tokens": 24,
+  "batch": 4,
+  "arms": [
+    "dense",
+    "triple",
+    "incidence",
+    "rewired",
+    "closed_book"
+  ],
+  "n": 256,
+  "torch": "2.9.0+cu128",
+  "gpu": "NVIDIA H100 PCIe",
+  "verify": false
+}

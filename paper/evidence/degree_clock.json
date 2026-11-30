@@ -1,0 +1,8 @@
+{
+  "gpu": "NVIDIA H100 PCIe",
+  "sm_clock_mhz": "1755",
+  "sm_clock_max_mhz": "1755",
+  "app_clock_mhz": "1755",
+  "throttle_reasons": "0x0000000000000000",
+  "note": "lock with `sudo nvidia-smi -lgc <f>,<f>` for paper numbers"
+}

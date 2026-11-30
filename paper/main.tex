@@ -1,0 +1,131 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage{icml2027}
+\makeatletter
+\let\tabularinput\@@input
+\renewcommand{\Notice@String}{Working research draft.}
+\makeatother
+\icmltitlerunning{Kernel Selection under Distribution Shift}
+\begin{document}
+\twocolumn[
+\icmltitle{When Does a GPU Kernel Tuned on One Input Distribution Transfer?}
+\begin{icmlauthorlist}
+\icmlauthor{Anonymous Authors}{anon}
+\end{icmlauthorlist}
+\icmlaffiliation{anon}{Anonymous institution}
+\icmlcorrespondingauthor{Anonymous Authors}{anonymous@example.org}
+\icmlkeywords{algorithm selection, distribution shift, GPU kernels}
+\vskip 0.3in
+]
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+A change in GPU kernel latency can reflect more work for every implementation or a change in which implementation should run. We separate these effects on an H100 PCIe using measured graph topologies, expert assignments from a trained mixture-of-experts model, and request lengths reconstructed from serving workloads. A sparse matrix kernel selected on OGB-products has a 12.4\% geometric-mean latency gap to the per-input candidate oracle on new OGB blocks, increasing to 81.0\% on molecular batches. At fixed matrix dimensions and column-index stream, equalizing the row lengths increases the gap from 12.5\% to 41.4\%. The selected kernel takes the same time while competing implementations get faster. For expert routing at fixed tensor dimensions, interleaving tokens from different documents increases the latency of a fixed configuration by 22--52\% across four domains, yet the configuration selected on chat stays within 5\% of the oracle on all 168 held-out inputs. These measurements distinguish variation that a selector can address from variation shared by the candidate implementations.
+\end{abstract}
+
+\section{Introduction}
+An autotuner can improve performance on its development inputs while making a poor deployment choice. Consider a reduction that assigns a thread block to a row of a sparse matrix. On a molecular graph, many rows have comparable degree and a block can finish a row with little contention. On a graph with high-degree hubs, a few blocks may run long after others finish. Splitting a row across blocks changes this trade-off by introducing partial reductions. A graph kernel generator that sees only one population has limited evidence for choosing between these schedules.
+
+We test two explanations for a workload-dependent change in latency. Different input distributions might favor different implementations, in which case source-domain tuning can incur transfer loss. Alternatively, redistributing the same number of tokens might change the amount of expert-weight traffic for every implementation in a similar way. A large change in latency can then coexist with a negligible change in policy regret. We use disjoint source-domain graph blocks to estimate the first effect and fix all dense tensor dimensions and values in paired MoE replays to test the second. A separate attention experiment calibrates these comparisons against an expert-designed adaptive library.
+
+Figure~\ref{fig:paired} compares the geometric-mean responses of a source-selected implementation and the per-input oracle to two matched interventions. On the six graph blocks, changing row boundaries can shorten the oracle latency while leaving the fixed kernel near its original runtime. Regrouping tokens across documents moves both latencies in almost equal proportions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{paired_effects.pdf}
+\caption{Paired changes from observed CSR row lengths or contiguous tokens. Each point compares the same dense dimensions and tensor draws. The dashed line marks equal multiplicative changes in fixed-policy and oracle latency. Squares use the 28 graph candidates and circles use the seven expert-FFN candidates.}
+\label{fig:paired}
+\end{figure}
+
+The analogous question for inference workloads has a different starting point. Libraries already adapt their execution to the input. A grouped matrix-multiplication routine can reorder expert assignments, and a paged attention routine can partition work across the KV cache. Selecting one library entry point can already invoke multiple internal execution paths. We therefore use \emph{static policy} to mean a fixed choice among the declared candidates. Its latency includes internal dispatch.
+
+Our unit of comparison is one complete invocation. For graph SpMM this includes zeroing an accumulation buffer when required. For MoE it includes both feed-forward projections, activation, routing-dependent packing performed by the implementation, and weighted combination. For paged attention it covers a single decode step with a prepared page table. A kernel-only timing for a prepared invocation leaves out upstream packing shared by candidates or setup that a serving engine must redo for each new batch. These distinctions determine which speedups can transfer to an application.
+
+\section{Evaluating Transfer}
+Let $t_{ik}>0$ be the median latency of candidate $k$ on input $i$ when its output passes the reference check. Set $t_{ik}=+\infty$ for an inapplicable or failed candidate. Define $o_i=\min_k t_{ik}$ over the registered candidate set. For a policy $\pi$ succeeding on every input in panel $D$, report
+\begin{equation}
+ G_D(\pi)=\exp\left(\frac{1}{|D|}\sum_{i\in D}
+ \log\frac{t_{i,\pi(i)}}{o_i}\right)-1 .
+\end{equation}
+We report failures separately and label latency statistics conditional on success when failures occur. Coverage uses every input in the denominator. An input with no correct candidate has undefined oracle latency and contributes zero to coverage.
+
+We fit the static policy using source timings and compare its gap on new source inputs and target inputs. We report both the percentage-point difference in gaps and the ratio $(1+G_B)/(1+G_A)$. The latter measures the increase in latency relative to each domain's own candidate oracle and remains well-defined when the source gap is zero. For a matched pair, the change in normalized latency also has an exact interpretation. Writing primes for the intervened input and $k$ for the fixed policy gives
+\begin{equation}
+ \frac{t'_k/o'}{t_k/o}=\frac{t'_k/t_k}{o'/o}.
+\end{equation}
+Multiplying the latencies of all candidates by a common factor leaves the ratio on the left equal to one. A paired experiment can estimate both factors on the right. Changing both problem size and topology estimates a deployment-domain shift. Attributing that change to topology alone requires a matched-size control.
+
+\paragraph{Where can a portfolio lose performance?}
+For a frozen portfolio $S$, let $s_i=\min_{k\in S}t_{ik}$. For any successful selection from this portfolio with finite $s_i$ and $o_i$,
+\begin{equation}
+ \log\frac{t_{i,\pi(i)}}{o_i}
+ =\log\frac{s_i}{o_i}+\log\frac{t_{i,\pi(i)}}{s_i}.
+\end{equation}
+The first term quantifies the loss from restricting the candidate set. The second quantifies the cost of choosing among its members. A selector cannot recover a missing implementation. Conversely, adding candidates may lower $s_i$ while leaving a difficult prediction problem. Measuring a separate selector with the same frozen portfolio estimates the second term without changing the first.
+
+We construct $S$ by adding the candidate that covers the most still-uncovered fit inputs within 5\% of $o_i$, breaking ties by failures and mean log regret. For a shallow tree, we evaluate splits by the sum of the minimum leaf losses on their two sides. For each leaf we minimize failures first and summed log regret second. This choice distinguishes an inconsequential tie between kernels from a costly mistake. The tree exports comparisons on scalar metadata to C++. The native branch cost and the cost of obtaining those features must both enter a deployment claim.
+
+\section{Measured Graph Inputs}
+We construct twelve row blocks of ogbn-products \citep{hu2020ogb}, with six fit blocks and six source-test blocks. Each panel contains two blocks each of 512, 2,048 and 8,192 destinations. Destinations are sampled without replacement across the entire panel. Each block retains the incident source nodes, adds self-loops and remaps columns to compact IDs in sorted order. Distinct blocks may share source nodes. Dense features and scalar edge weights are regenerated for correctness and timing.
+
+The molecular panel uses aspirin, azobenzene, ethanol and naphthalene from revised MD17 \citep{christensen2020gradients}. For each molecule we batch 32 or 256 non-overlapping frames as disconnected components. We construct directed edges in both directions for pairs within 5 or 6 \AA{}, excluding self-edges. The relational panel uses eight child-to-parent key relationships from the results, qualifying and standings tables in RelBench's rel-f1 \citep{robinson2024relbench}. Each valid foreign key contributes a child feature to its parent row. Widths of 32, 64, 128, 256, and 512 give 180 operator inputs. All widths and cutoffs of one molecule are assigned to one fold. All relations from a particular child table stay together, though two held-out relations may still have the same parent table.
+
+\input{real_results}
+
+\section{Source-Trained Kernel Generation}
+We use the same row-parallel Triton seed and six OGB-products fit graphs for two searches. The generator sees the input contract, source dimensions, seed and source feedback. Each arm can make up to three calls to a local Qwen2.5-Coder-7B-Instruct model with greedy decoding and a 1,536-token completion limit. The ddot evaluator tests each distinct candidate against an FP64 accumulation reference on freshly generated inputs at all 30 fit shapes.
+
+The first ddot proposal increased the edge tile from 16 to 32. It reduced geometric-mean source latency from 272.8 to 203.3 $\mu$s. Both subsequent proposals repeated the same code, including after feedback identifying the duplicate. The three calls consumed 10,306 prompt and 1,056 completion tokens. In the public KernelAgent implementation \citep{kernelagent}, the first generation placed its required wrapper in a later code block. The pinned parser selected the first block and its worker stopped before timing any implementation. This run consumed 7,973 prompt and 1,536 completion tokens. We retain the native failure and label the shared seed explicitly when evaluating a fallback. We additionally recheck the seed and the frozen ddot implementation on all 180 input shapes. On each shape we replace both the signed edge weights and dense features twice at the same addresses, poison the reused output, and check that every input remains bitwise unchanged. Both implementations pass all 360 checks apiece against FP64 accumulation at elementwise tolerance $10^{-4}(1+|y|)$. The largest error for the generated implementation is 0.242 times that tolerance.
+
+We repeat both source searches with Qwen3-Coder-30B-A3B-Instruct using the same call and completion limits. All three distinct ddot proposals pass the 30-shape test, with geometric-mean source latency between 137.1 and 137.4 $\mu$s. The source-selected proposal assigns one program to an entire output row and processes up to 128 edge entries per iteration. The public worker generates three completions and reaches the native test, which rejects its function signature. Total generation takes 240 s and 433 s on one H100 for ddot and KernelAgent, respectively, excluding model loading, compilation and measurement. As a diagnostic, we also retest the already generated public responses with two mechanical interface changes, leaving all device computations intact. Choosing the first parsable block containing the required wrapper in the 7B response exposes a duplicate Triton block-size argument. Omitting the redundant preexpanded row indices from the 30B wrapper call exposes unwritten output rows on the first source input. Neither diagnostic produces a correct public graph kernel.
+
+\paragraph{Do text changes alter execution?}
+We repeat the 7B study on the complete routed FFN and paged decode, each with 12 source inputs. The FFN seed takes 616.8 $\mu$s. Two distinct candidate files pass source evaluation, and the third call repeats the second. The selected proposal has 0.09\% lower measured latency. For attention, two proposals fail compilation and the third passes with 0.17\% lower measured latency than its 151.0 $\mu$s seed. In both workloads the selected source changes how a zero tensor is expressed in Triton. We compare the native instruction and constant sections, shared memory sizes, launch resources, and host-side syntax trees for every observed source specialization. All match the respective seeds. A timing-only comparison would have credited two code-generation improvements on these data. We report the executable policies' transfer but count neither as a newly optimized implementation on its source workload.
+
+\section{Related Work}
+Ansor samples tensor programs and uses evolutionary search and a learned cost model to refine them \citep{zheng2020ansor}. DietCode shares a search space and cost model across dynamic tensor shapes \citep{zheng2022dietcode}. Our paired interventions hold the tensor dimensions fixed and change the CSR partition or expert assignments. KernelBench evaluates the correctness and speed of language-model-generated implementations of PyTorch workloads \citep{ouyang2025kernelbench}. A speedup against a starting implementation and a change in gap to a per-input oracle answer different deployment questions.
+
+GeoT develops GPU reduction schedules for graph workloads and input-dependent configuration selection \citep{yu2024geot}. Seer learns interpretable runtime kernel selection for irregular GPU problems and evaluates it on sparse matrix--vector multiplication \citep{swann2024seer}. SparseDitto uses structural features to rank strategies and generates implementations for an input matrix, operator and device \citep{li2026sparseditto}. AgentKernelArena evaluates complete kernel agents on unseen configurations and reports different transfer behavior for translation and optimization tasks \citep{younesian2026arena}. These precedents make runtime selection and unseen-input testing established baselines. A claim about agent-generated portfolios requires measuring what generation adds at a fixed search budget and whether a frozen selector realizes that gain on independent inputs.
+
+\section{Scope of the Evidence}
+The pooled cover curve uses the evaluation inputs to choose the set and chooses its fastest member separately for each input. It describes compression of a timing table. A prospective estimate must learn both set and selector on other inputs. Related measurements on adjacent tokens, multiple widths of one graph and several cutoffs of the same frames share underlying data. Inference across domains must account for those shared units. Source improvements alone leave transfer undetermined. Application latency additionally includes planning, packing, data movement and the share of time spent in the measured operator.
+
+\section*{Impact Statement}
+Reducing operator execution time could lower the cost of inference and scientific graph learning. Kernel search itself consumes GPU time. The trade-off depends on how often a generated implementation can be reused and on the cost of rebuilding input metadata as the workload changes.
+
+\bibliography{references}
+\bibliographystyle{icml2027}
+\clearpage
+\appendix
+\section{Synthetic Screening Experiment}
+The graph panel crosses nine generated graphs with four dense feature widths. It contains power-law, near-regular radius, and skewed rectangular graphs. We compare GeoT, the CSR sparse matrix multiplication path in PyTorch, an indexed-add implementation, and parameterized Triton row- and edge-parallel reductions. The MoE panel crosses seven token counts with three expert-popularity exponents. Candidates include the vLLM default, four fixed tiling configurations, and a grouped matrix multiplication path. The decode panel consists of 24 batch snapshots from two synthetic request streams. Candidates vary the execution and split-KV configuration in FlashInfer and the vLLM FlashAttention interface.
+
+Each invocation uses a reference output, warmup, CUDA-event timing and a buffer write between repetitions to evict L2. The requested repetition count is 30 and the timer caps it for slow candidates. These pilot tables use eager execution. Each table has one measurement session with unlocked clocks and one realization of each input. The oracle also uses these measurements, so it benefits from selection over timing noise.
+
+\begin{table}[t]
+\caption{Pooled synthetic panels. Gap is a percentage and p90 is a latency ratio for the best static choice. $K$ is the first greedy prefix to cover 95\% of this same panel within 5\% of its candidate oracle.}
+\label{tab:pooled}
+\centering\small
+\begin{tabular}{lrrrrr}\toprule
+Operator & Inputs & Kernels & Gap & p90 & $K$\\\midrule
+\tabularinput pooled.tex 
+\bottomrule\end{tabular}
+\end{table}
+Table~\ref{tab:pooled} gives the pooled gap and empirical coverage. The MoE result leaves little room for input-dependent selection among these six candidates on the measured inputs. Routing replay and a stronger candidate set can independently change this conclusion. The vLLM 0.11.2 tuner samples Gaussian gating scores in its synthetic benchmark, giving a concrete reason to measure expert counts produced by a trained router on text.\footnote{\url{https://github.com/vllm-project/vllm/blob/v0.11.2/benchmarks/kernels/benchmark_moe.py}}
+
+\begin{table}[t]
+\caption{Fixed source-selected policy under synthetic shifts. $A$ uses the same source inputs that selected the policy. $B$ is a different generator setting. Last column is $G_B-G_A$ in percentage points.}
+\label{tab:transfer}
+\centering\small
+\begin{tabular}{llrrr}\toprule
+Operator & Target & $G_A$ (\%) & $G_B$ (\%) & Diff.\\\midrule
+\tabularinput transfer.tex 
+\bottomrule\end{tabular}
+\end{table}
+Table~\ref{tab:transfer} selects one candidate per operator on power-law graphs, uniform expert popularity, or synthetic chat lengths, respectively. The target graphs exhibit materially larger gaps. For MoE the chosen fixed tiling improves slightly relative to the oracle as skew increases. For decode attention the gap increases by 4.7 points. The two graph shifts use the same operator and constitute one workload in a cross-workload test.
+
+\end{document}

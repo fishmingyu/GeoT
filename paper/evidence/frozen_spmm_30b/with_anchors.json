@@ -1,0 +1,27 @@
+{
+  "candidates": [
+    {
+      "name": "shared_seed",
+      "path": "shared_seed.py",
+      "sha256": "2a94148dc70e01eba17fe0f21d53bdcca4000ac03e3b2b67cdc0f011ec135400",
+      "source_us": 272.7620842943736,
+      "relative_source_latency": 1.0,
+      "outcome": "seed"
+    },
+    {
+      "name": "ddot_spmm",
+      "path": "ddot_spmm.py",
+      "sha256": "1c85002af43e7a3c0d47c584d41ed92a3b2e7ad49694ed0c1bba2cca3eb264db",
+      "source_us": 203.33992264207768,
+      "relative_source_latency": 0.7454845609062978,
+      "outcome": "proposal01"
+    },
+    {
+      "name": "ddot_30b",
+      "path": "ddot_30b.py",
+      "sha256": "fa3b0dc485506220a645937184ebab1863bed75b7b25692695778460f51a93fe",
+      "source_us": 137.06090140971872,
+      "outcome": "generated"
+    }
+  ]
+}

@@ -1,0 +1,171 @@
+{
+  "workload": "moe",
+  "args": {
+    "workload": "moe",
+    "out": "results/v2/e0_moe",
+    "seed": 0,
+    "reps": 30,
+    "warmup": 5,
+    "variants": null,
+    "no_synthetic": true,
+    "model": "Qwen/Qwen3.5-35B-A3B",
+    "exclusive_wait": 900.0,
+    "cuda_graph": "prefer",
+    "scale": "small",
+    "feat": [
+      32,
+      64,
+      128,
+      256
+    ],
+    "ogb": null,
+    "data_root": "data/ogb",
+    "crystals": false,
+    "trace": [
+      "data/traces/qwen35_35b_a3b_chat.npz",
+      "data/traces/qwen35_35b_a3b_code.npz",
+      "data/traces/qwen35_35b_a3b_math.npz",
+      "data/traces/qwen35_35b_a3b_multilingual.npz"
+    ],
+    "phase": [
+      "prefill",
+      "decode"
+    ],
+    "tokens": null,
+    "layers": [
+      0,
+      13,
+      26,
+      39
+    ],
+    "per_setting": 2,
+    "source": [
+      "chat",
+      "agent"
+    ],
+    "tokenizer": null,
+    "n_requests": 4000,
+    "per_source": 12,
+    "max_batch": 256,
+    "max_kv_tokens": 2000000,
+    "batch_caps": [
+      1,
+      4,
+      16,
+      64,
+      256
+    ]
+  },
+  "clock": {
+    "gpu": "NVIDIA H100 PCIe",
+    "sm_clock_mhz": "1755",
+    "sm_clock_max_mhz": "1755",
+    "app_clock_mhz": "1755",
+    "throttle_reasons": "0x0000000000000000",
+    "note": "lock with `sudo nvidia-smi -lgc <f>,<f>` for paper numbers"
+  },
+  "n_inputs": 256,
+  "n_variants": 7,
+  "best_static": {
+    "variant": "vllm_fused_experts_h100sxm_table",
+    "n": 256,
+    "fail_rate": 0.0,
+    "gap": 0.0022601347694732876,
+    "p90_ratio": 1.0076292644971687,
+    "max_ratio": 1.0394061196564153,
+    "within_5pct": 1.0
+  },
+  "variants": {
+    "torch_grouped_mm": {
+      "family": "cutlass",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.5139057317245259,
+      "p90_ratio": 2.3940411711396434,
+      "max_ratio": 2.4658291477195218,
+      "within_5pct": 0.0
+    },
+    "vllm_fused_experts": {
+      "family": "vllm",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.15463138560696343,
+      "p90_ratio": 1.507787935117988,
+      "max_ratio": 1.5645253367784424,
+      "within_5pct": 0.51171875
+    },
+    "vllm_fused_experts_h100sxm_table": {
+      "family": "vllm",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.0022601347694732876,
+      "p90_ratio": 1.0076292644971687,
+      "max_ratio": 1.0394061196564153,
+      "within_5pct": 1.0
+    },
+    "vllm_fused_experts_m128_n128_k64": {
+      "family": "vllm:cfg",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.044694340029503676,
+      "p90_ratio": 1.2066776659910703,
+      "max_ratio": 1.2288900167030947,
+      "within_5pct": 0.75
+    },
+    "vllm_fused_experts_m16_n64_k128": {
+      "family": "vllm:cfg",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.27045795273201434,
+      "p90_ratio": 2.738429792573116,
+      "max_ratio": 2.8759079152099405,
+      "within_5pct": 0.64453125
+    },
+    "vllm_fused_experts_m32_n64_k64": {
+      "family": "vllm:cfg",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.1753448412531875,
+      "p90_ratio": 1.9653537499791331,
+      "max_ratio": 2.0668745543562017,
+      "within_5pct": 0.65625
+    },
+    "vllm_fused_experts_m64_n128_k64": {
+      "family": "vllm:cfg",
+      "n": 256,
+      "fail_rate": 0.0,
+      "gap": 0.04220541897119112,
+      "p90_ratio": 1.1548463374162683,
+      "max_ratio": 1.1756007255069323,
+      "within_5pct": 0.73046875
+    }
+  },
+  "cover_curve": [
+    {
+      "k": 1,
+      "added": "vllm_fused_experts_h100sxm_table",
+      "coverage": 1.0,
+      "gap": 0.0022601347694732876,
+      "p90_ratio": 1.0076292644971687
+    }
+  ],
+  "k_for_95pct_within_5pct": 1,
+  "n_without_oracle": 0,
+  "n_contended": 0,
+  "timing_modes": {
+    "torch_grouped_mm": "graph",
+    "vllm_fused_experts": "graph",
+    "vllm_fused_experts_h100sxm_table": "graph",
+    "vllm_fused_experts_m128_n128_k64": "graph",
+    "vllm_fused_experts_m16_n64_k128": "graph",
+    "vllm_fused_experts_m32_n64_k64": "graph",
+    "vllm_fused_experts_m64_n128_k64": "graph"
+  },
+  "oracle_winner_counts": {
+    "vllm_fused_experts": 4,
+    "vllm_fused_experts_h100sxm_table": 162,
+    "vllm_fused_experts_m128_n128_k64": 4,
+    "vllm_fused_experts_m16_n64_k128": 47,
+    "vllm_fused_experts_m64_n128_k64": 39
+  }
+}

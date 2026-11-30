@@ -1,0 +1,58 @@
+{
+  "tokens_per_call": 32,
+  "seed": 731,
+  "traces": [
+    {
+      "domain": "chat",
+      "dataset": "anon8231489123/ShareGPT_Vicuna_unfiltered",
+      "model": "Qwen/Qwen3.5-35B-A3B",
+      "sha256": "5832cd2bd656ecac9ad5d45354386f231763862567108b8e1ccc7a1db5817078",
+      "tokens": 200461,
+      "n_docs": 259,
+      "n_layers": 40,
+      "eligible_docs": 259,
+      "groups": 8,
+      "experts": 256,
+      "top_k": 8
+    },
+    {
+      "domain": "code",
+      "dataset": "bigcode/bigcodebench",
+      "model": "Qwen/Qwen3.5-35B-A3B",
+      "sha256": "f0b8596815d4772cbf043bc726c6395d1007b430ffae3dcb8d3d9ff907916850",
+      "tokens": 201229,
+      "n_docs": 431,
+      "n_layers": 40,
+      "eligible_docs": 431,
+      "groups": 13,
+      "experts": 256,
+      "top_k": 8
+    },
+    {
+      "domain": "math",
+      "dataset": "openai/gsm8k",
+      "model": "Qwen/Qwen3.5-35B-A3B",
+      "sha256": "8e31bc30e157e97460bcc88d23bd57f99818381864bcd53f4f763f3f220f0534",
+      "tokens": 200267,
+      "n_docs": 1021,
+      "n_layers": 40,
+      "eligible_docs": 1021,
+      "groups": 31,
+      "experts": 256,
+      "top_k": 8
+    },
+    {
+      "domain": "multilingual",
+      "dataset": "CohereForAI/aya_dataset",
+      "model": "Qwen/Qwen3.5-35B-A3B",
+      "sha256": "f3a80051927730eff2dab229f4d7c1a0d56fd3e5c36242cc3e621126ec2650cf",
+      "tokens": 200327,
+      "n_docs": 727,
+      "n_layers": 40,
+      "eligible_docs": 706,
+      "groups": 22,
+      "experts": 256,
+      "top_k": 8
+    }
+  ]
+}

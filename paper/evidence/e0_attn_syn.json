@@ -1,0 +1,53 @@
+{
+  "workload": "attn",
+  "args": {
+    "workload": "attn",
+    "out": "results/e0_attn_syn",
+    "seed": 0,
+    "reps": 30,
+    "warmup": 5,
+    "variants": null,
+    "no_synthetic": false,
+    "model": "Qwen/Qwen3-30B-A3B",
+    "scale": "small",
+    "feat": [
+      32,
+      64,
+      128,
+      256
+    ],
+    "ogb": null,
+    "data_root": "data/ogb",
+    "trace": null,
+    "phase": [
+      "prefill",
+      "decode"
+    ],
+    "tokens": null,
+    "layers": null,
+    "per_setting": 2,
+    "source": [
+      "chat",
+      "agent"
+    ],
+    "n_requests": 4000,
+    "per_source": 12,
+    "max_batch": 256,
+    "max_kv_tokens": 2000000,
+    "batch_caps": [
+      1,
+      4,
+      16,
+      64,
+      256
+    ]
+  },
+  "clock": {
+    "gpu": "NVIDIA H100 PCIe",
+    "sm_clock_mhz": "1755",
+    "sm_clock_max_mhz": "1755",
+    "app_clock_mhz": "1755",
+    "throttle_reasons": "0x0000000000000000",
+    "note": "lock with `sudo nvidia-smi -lgc <f>,<f>` for paper numbers"
+  }
+}

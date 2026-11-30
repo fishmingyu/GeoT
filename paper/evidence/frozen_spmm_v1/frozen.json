@@ -1,0 +1,79 @@
+{
+  "task_digest": "e0cd501a1dc411c78ca30eef62319b2c466aab2a4222803df061cc78156e5dcc",
+  "shape_ids": [
+    "2048x100036x107795x128",
+    "2048x100036x107795x256",
+    "2048x100036x107795x32",
+    "2048x100036x107795x512",
+    "2048x100036x107795x64",
+    "2048x98022x105712x128",
+    "2048x98022x105712x256",
+    "2048x98022x105712x32",
+    "2048x98022x105712x512",
+    "2048x98022x105712x64",
+    "512x26768x27441x128",
+    "512x26768x27441x256",
+    "512x26768x27441x32",
+    "512x26768x27441x512",
+    "512x26768x27441x64",
+    "512x26824x27328x128",
+    "512x26824x27328x256",
+    "512x26824x27328x32",
+    "512x26824x27328x512",
+    "512x26824x27328x64",
+    "8192x321571x405396x128",
+    "8192x321571x405396x256",
+    "8192x321571x405396x32",
+    "8192x321571x405396x512",
+    "8192x321571x405396x64",
+    "8192x347908x445667x128",
+    "8192x347908x445667x256",
+    "8192x347908x445667x32",
+    "8192x347908x445667x512",
+    "8192x347908x445667x64"
+  ],
+  "candidates": [
+    {
+      "name": "shared_seed",
+      "path": "shared_seed.py",
+      "sha256": "2a94148dc70e01eba17fe0f21d53bdcca4000ac03e3b2b67cdc0f011ec135400",
+      "source_us": 272.7620842943736,
+      "relative_source_latency": 1.0,
+      "outcome": "seed"
+    },
+    {
+      "name": "ddot_spmm",
+      "path": "ddot_spmm.py",
+      "sha256": "1c85002af43e7a3c0d47c584d41ed92a3b2e7ad49694ed0c1bba2cca3eb264db",
+      "source_us": 203.33992264207768,
+      "relative_source_latency": 0.7454845609062978,
+      "outcome": "proposal01"
+    },
+    {
+      "name": "kernelagent_spmm",
+      "path": "kernelagent_spmm.py",
+      "sha256": "2a94148dc70e01eba17fe0f21d53bdcca4000ac03e3b2b67cdc0f011ec135400",
+      "source_us": 272.7620842943736,
+      "relative_source_latency": 1.0,
+      "outcome": "no native acceptance; seed fallback"
+    }
+  ],
+  "ddot_attempts": [
+    {
+      "proposal": "proposal01",
+      "sha256": "1c85002af43e7a3c0d47c584d41ed92a3b2e7ad49694ed0c1bba2cca3eb264db",
+      "source_us": 203.33992264207768
+    },
+    {
+      "proposal": "proposal02",
+      "sha256": "1c85002af43e7a3c0d47c584d41ed92a3b2e7ad49694ed0c1bba2cca3eb264db",
+      "source_us": 203.33992264207768
+    },
+    {
+      "proposal": "proposal03",
+      "sha256": "1c85002af43e7a3c0d47c584d41ed92a3b2e7ad49694ed0c1bba2cca3eb264db",
+      "source_us": 203.33992264207768
+    }
+  ],
+  "native_result_sha256": "b317a91241f19a52032597054664c1b06894185ad938590af04c724a74e90101"
+}

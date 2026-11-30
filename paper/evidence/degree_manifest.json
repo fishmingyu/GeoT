@@ -1,0 +1,204 @@
+{
+  "graphs": [
+    {
+      "name": "products_s2027_block6_n512_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block6_n512",
+      "path": "products_s2027_block6_n512_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 6,
+      "parent_sha256": "8214ea62e8628393e036a611ade5a2c661a0e76302f46965388ddb2151d910a6",
+      "sha256": "8214ea62e8628393e036a611ade5a2c661a0e76302f46965388ddb2151d910a6"
+    },
+    {
+      "name": "products_s2027_block6_n512_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block6_n512",
+      "path": "products_s2027_block6_n512_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 6,
+      "parent_sha256": "8214ea62e8628393e036a611ade5a2c661a0e76302f46965388ddb2151d910a6",
+      "sha256": "e2605c84be2cd513183fa24f9174392eaba7fc828f96854d27d610ba571696e2"
+    },
+    {
+      "name": "products_s2027_block6_n512_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block6_n512",
+      "path": "products_s2027_block6_n512_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 6,
+      "parent_sha256": "8214ea62e8628393e036a611ade5a2c661a0e76302f46965388ddb2151d910a6",
+      "sha256": "d865b7a57cf070933e40f77c14a9658f36effe57aedb213997146922cfc22862"
+    },
+    {
+      "name": "products_s2027_block7_n2048_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block7_n2048",
+      "path": "products_s2027_block7_n2048_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 7,
+      "parent_sha256": "020056f28c1e95a1f1e477d99efdba04749d199f9a30f272d15727f5dfa62230",
+      "sha256": "020056f28c1e95a1f1e477d99efdba04749d199f9a30f272d15727f5dfa62230"
+    },
+    {
+      "name": "products_s2027_block7_n2048_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block7_n2048",
+      "path": "products_s2027_block7_n2048_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 7,
+      "parent_sha256": "020056f28c1e95a1f1e477d99efdba04749d199f9a30f272d15727f5dfa62230",
+      "sha256": "e5c707287492c1aa5a2f8aa2abb96485dd02e8f05eed427a62c01c18c3531c48"
+    },
+    {
+      "name": "products_s2027_block7_n2048_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block7_n2048",
+      "path": "products_s2027_block7_n2048_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 7,
+      "parent_sha256": "020056f28c1e95a1f1e477d99efdba04749d199f9a30f272d15727f5dfa62230",
+      "sha256": "a768997051705c6f05c6765ce1e4c2922b51cf99abd6a6b68faa1d898d8c44c7"
+    },
+    {
+      "name": "products_s2027_block8_n8192_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block8_n8192",
+      "path": "products_s2027_block8_n8192_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 8,
+      "parent_sha256": "2afd421760e272ab7b826178a4c5c9bb47c97282c8c85eaaf0b6af89f47ff62f",
+      "sha256": "2afd421760e272ab7b826178a4c5c9bb47c97282c8c85eaaf0b6af89f47ff62f"
+    },
+    {
+      "name": "products_s2027_block8_n8192_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block8_n8192",
+      "path": "products_s2027_block8_n8192_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 8,
+      "parent_sha256": "2afd421760e272ab7b826178a4c5c9bb47c97282c8c85eaaf0b6af89f47ff62f",
+      "sha256": "df54b250842487762bf4f0e07de4ebfd1ab09c6a742be30070c6a8682a8cd68f"
+    },
+    {
+      "name": "products_s2027_block8_n8192_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block8_n8192",
+      "path": "products_s2027_block8_n8192_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 8,
+      "parent_sha256": "2afd421760e272ab7b826178a4c5c9bb47c97282c8c85eaaf0b6af89f47ff62f",
+      "sha256": "080d70dbf4675d733b5c6478fd4597cfa18a7fe383b54ebbafdcd182911aadef"
+    },
+    {
+      "name": "products_s2027_block9_n512_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block9_n512",
+      "path": "products_s2027_block9_n512_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 9,
+      "parent_sha256": "47e9c0c4bd11260e46df951aec649c3284cfabf83cdd87a939c599af126d1a99",
+      "sha256": "47e9c0c4bd11260e46df951aec649c3284cfabf83cdd87a939c599af126d1a99"
+    },
+    {
+      "name": "products_s2027_block9_n512_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block9_n512",
+      "path": "products_s2027_block9_n512_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 9,
+      "parent_sha256": "47e9c0c4bd11260e46df951aec649c3284cfabf83cdd87a939c599af126d1a99",
+      "sha256": "03cef11a3e2c748b4fac069ac000ca38a700a2a179284d01a0d4450958677d65"
+    },
+    {
+      "name": "products_s2027_block9_n512_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block9_n512",
+      "path": "products_s2027_block9_n512_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 9,
+      "parent_sha256": "47e9c0c4bd11260e46df951aec649c3284cfabf83cdd87a939c599af126d1a99",
+      "sha256": "0c7bc18e15c81960c79ec5704c3179712165dcb981700b7eff0e51917b4611e6"
+    },
+    {
+      "name": "products_s2027_block10_n2048_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block10_n2048",
+      "path": "products_s2027_block10_n2048_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 10,
+      "parent_sha256": "b0e8979107a606f7e6439a3e152a3f0fbb1660e09cca37d0e8b9fea09829f773",
+      "sha256": "b0e8979107a606f7e6439a3e152a3f0fbb1660e09cca37d0e8b9fea09829f773"
+    },
+    {
+      "name": "products_s2027_block10_n2048_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block10_n2048",
+      "path": "products_s2027_block10_n2048_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 10,
+      "parent_sha256": "b0e8979107a606f7e6439a3e152a3f0fbb1660e09cca37d0e8b9fea09829f773",
+      "sha256": "e57d27537b4fb4fdc7c2b109b43917c47c58207592158610eeb3cec377592c47"
+    },
+    {
+      "name": "products_s2027_block10_n2048_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block10_n2048",
+      "path": "products_s2027_block10_n2048_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 10,
+      "parent_sha256": "b0e8979107a606f7e6439a3e152a3f0fbb1660e09cca37d0e8b9fea09829f773",
+      "sha256": "d378275344e2c740b042c4d60bb46a497764fecbcc0cc00a805b1f82f778ff41"
+    },
+    {
+      "name": "products_s2027_block11_n8192_observed",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block11_n8192",
+      "path": "products_s2027_block11_n8192_observed.npz",
+      "treatment": "observed",
+      "tensor_group": 11,
+      "parent_sha256": "ec614131a8b880395c7fb1ec178eb503aacdcd49fbc21217a3be8564eb1ab825",
+      "sha256": "ec614131a8b880395c7fb1ec178eb503aacdcd49fbc21217a3be8564eb1ab825"
+    },
+    {
+      "name": "products_s2027_block11_n8192_permuted",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block11_n8192",
+      "path": "products_s2027_block11_n8192_permuted.npz",
+      "treatment": "permuted",
+      "tensor_group": 11,
+      "parent_sha256": "ec614131a8b880395c7fb1ec178eb503aacdcd49fbc21217a3be8564eb1ab825",
+      "sha256": "160f7cc75697fd1df7c077ac71ed2c0cf259bbd465c82d2477ac8efc1d1307d1"
+    },
+    {
+      "name": "products_s2027_block11_n8192_balanced",
+      "family": "ogbn-products",
+      "split": "source_test",
+      "unit": "products_s2027_block11_n8192",
+      "path": "products_s2027_block11_n8192_balanced.npz",
+      "treatment": "balanced",
+      "tensor_group": 11,
+      "parent_sha256": "ec614131a8b880395c7fb1ec178eb503aacdcd49fbc21217a3be8564eb1ab825",
+      "sha256": "6702af9cb888a9b0b98bf35c32187d847ee03f9c758013a71eb816b628a7760d"
+    }
+  ],
+  "seed": 53071,
+  "source_sha256": "b5c7fddc72d531a1d69d0ef348cea09ac25deb9ffe33f46286026f82748728b0"
+}

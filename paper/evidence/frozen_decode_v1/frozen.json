@@ -1,0 +1,69 @@
+{
+  "task": "chat_decode",
+  "task_digest": "404bc88585d97de3b7c9912b9ad0a7bcbff1934e0575d72baa504d2ce3c2809a",
+  "candidates": [
+    {
+      "name": "shared_seed",
+      "path": "shared_seed",
+      "sha256": {
+        "kernel.py": "7035c70bbfa08d7f4042e3c43590ecd044e85c48f513582298cdaef9f6188de1"
+      },
+      "outcome": "seed",
+      "source_us": 150.9759191357447
+    },
+    {
+      "name": "ddot",
+      "path": "ddot",
+      "sha256": {
+        "kernel.py": "cde86436f49e83049eafd158b8dc84962d644ea1eb04d5ff2ddb7cd4b18291d7"
+      },
+      "outcome": "generated",
+      "source_us": 150.71760250665716
+    },
+    {
+      "name": "kernelagent",
+      "path": "kernelagent",
+      "sha256": {
+        "kernel.py": "7035c70bbfa08d7f4042e3c43590ecd044e85c48f513582298cdaef9f6188de1"
+      },
+      "outcome": "native failure; seed fallback",
+      "source_us": 150.9759191357447
+    }
+  ],
+  "ddot_calls": [
+    {
+      "call": 1,
+      "format_ok": true,
+      "disposition": "evaluated",
+      "sources": {
+        "kernel.py": "b763df3c4365a11fe51cb6410a50c607df106d870d4fc47ea3fb60bec938bc8d"
+      },
+      "score": "results/ddot_decode/score_01/result.json",
+      "status": "failed",
+      "relative_source_latency": null
+    },
+    {
+      "call": 2,
+      "format_ok": true,
+      "disposition": "evaluated",
+      "sources": {
+        "kernel.py": "e53d279fb9fa16eec0abfc2f87a3ff1a633f240681f891ec4640e789177342af"
+      },
+      "score": "results/ddot_decode/score_02/result.json",
+      "status": "failed",
+      "relative_source_latency": null
+    },
+    {
+      "call": 3,
+      "format_ok": true,
+      "disposition": "evaluated",
+      "sources": {
+        "kernel.py": "cde86436f49e83049eafd158b8dc84962d644ea1eb04d5ff2ddb7cd4b18291d7"
+      },
+      "score": "results/ddot_decode/score_03/result.json",
+      "status": "done",
+      "relative_source_latency": 0.9982890209871463
+    }
+  ],
+  "public_success": false
+}

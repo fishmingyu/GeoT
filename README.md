@@ -55,6 +55,52 @@ sources; transformers >= 5 for Qwen3.5 (routing traces and the routing study).
 In conda environments FlashInfer's JIT ops need the system `libstdc++`; the experiment
 scripts and `test/v2/conftest.py` preload it.
 
+### Transfer study and manuscript
+
+The [working paper](paper/main.pdf) reports measured source-to-target transfer, portfolio coverage on held-out graph groups, and host dispatch costs. The compressed timing rows, input manifests and routing summaries in [paper/evidence](paper/evidence) regenerate the quantitative results. The graph fits use disjoint destination blocks of OGB-products. The molecular and relational targets use revised MD17 trajectories and RelBench rel-f1.
+
+From the repository root, regenerate the tables and figures from the recorded H100 measurements, then build the manuscript.
+
+```bash
+python paper/pilot_tables.py
+python paper/graph_results.py
+python paper/routing_figure.py
+python paper/paired_effects.py
+python paper/check_evidence.py
+(cd paper && pdflatex -halt-on-error main.tex && bibtex main && pdflatex -halt-on-error main.tex && pdflatex -halt-on-error main.tex)
+```
+
+To rerun the graph study, place the official ogbn-products raw files under `data/ogb/ogbn_products/raw`. The preparation command fetches the pinned molecular and relational files. GPU runs use the available candidates installed in the environment. The released run used PyTorch 2.9.0+cu128, Triton 3.5.0 and the GeoT CUDA extension on an H100 PCIe.
+
+```bash
+python experiments/prepare_graph_shift.py
+python experiments/bench_graph_shift.py --out results/graph_shift
+python experiments/analyze_graph_shift.py results/graph_shift/table.csv --out results/graph_shift/analysis
+python experiments/time_graph_dispatch.py --analysis results/graph_shift/analysis --table results/graph_shift/table.csv --out results/graph_shift/host
+python experiments/routing_controls.py data/traces/qwen35*.npz --out results/routing_stats
+python experiments/bench_routing_controls.py data/traces/qwen35*.npz --out results/routing_controls
+```
+
+The row-boundary intervention preserves the CSR column stream and all tensor draws within each held-out OGB block. Its recorded rows are in `paper/evidence/degree_control.csv.gz`. The full-FFN routing and decode inputs for the source-trained experiments are available as compact archives of expert assignments and context lengths in the same directory.
+
+The 36 graph topologies and their hashes are bundled in `paper/evidence/graph_inputs.zip`. Extract the archive into `data/traces/graph_shift` to replay the graph panel without downloading the upstream datasets. The two serving archives contain only context lengths, group membership and expert IDs. The [serving protocol](experiments/agents/serving_gate.md) defines the source and target contrasts. `paper/evidence/timing_runtime.tar.gz` contains the exact Python modules and the compiled H100 extension used for the prospective timing runs. Each file digest is recorded in `runtime_manifest.json`.
+
+The kernel-generation experiment exports a separate source-fit task for ddot. Its standalone bundle contains six OGB training graphs, randomized tensor inputs, a trusted reference, and all five feature widths.
+
+```bash
+python experiments/agents/export_spmm.py --out results/ddot_source/tasks
+```
+
+The source search used ddot revision `db42e1734e9bbefc7c585c7d79d5e6c9b38f014b`, Meta PyTorch KernelAgent revision `e0647170da36ef9b059ac0bd3d60103aa4ed378b`, and the Qwen2.5-Coder-7B-Instruct snapshot `c03e6d358207e414f1eca0bb1891e29f1db0e242`. The [source protocol](experiments/agents/spmm_gate.md) specifies the budget and fallback rules. The exact generated sources, source evaluator results, prompts, completions, and consumed tokens are in [the frozen source bundle](paper/evidence/frozen_spmm_v1). Replaying that bundle requires the GPU measurement environment and the graph fixtures. Regenerating the search also requires the two agent repositories and model snapshot.
+
+```bash
+mkdir -p results
+python experiments/agents/measure_transfer.py --frozen paper/evidence/frozen_spmm_v1/frozen.json --lock results/gpu.lock --out results/replay_spmm
+python experiments/agents/analyze_transfer.py results/replay_spmm/table.csv.gz --frozen paper/evidence/frozen_spmm_v1/frozen.json --protocol results/replay_spmm/protocol.json --out results/replay_spmm/analysis
+```
+
+The graph and serving timing utilities require CUDA, Triton, PyTorch and NVML. The initial 28-candidate panel used the GeoT extension and the versions in `paper/evidence/graph_protocol.json`. A separate PyG measurement used the matching PyTorch 2.9 / CUDA 12.8 `torch_scatter` wheel. Clock ranges describe NVML samples during runs on the shared H100 PCIe. Operator measurements exclude layout preparation unless the variant performs it on every invocation.
+
 ## v1
 
 ### TODO
