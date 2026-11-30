@@ -200,8 +200,14 @@ def probe(module, query, key, value, attention_mask, scaling, dropout=0.0, **kwa
         mass = torch.softmax(logits.masked_fill(causal[None, None], float("-inf")), -1).mean(1)   # [Hkv, P, N]
         nb = per_head.shape[-1]
         mass_b = torch.nn.functional.pad(mass, (0, nb * BLOCK - n)).view(hkv, P, nb, BLOCK).sum(-1)
-        CTX["records"].append(dict(layer=module.layer_idx, per_head=per_head.cpu(), shared=shared.cpu(),
-                                   mass=mass_b.cpu()))
+        rec = dict(layer=module.layer_idx, per_head=per_head.cpu(), shared=shared.cpu(), mass=mass_b.cpu())
+        if CTX.get("dump"):
+            # per query head and block: log-sum-exp of the logits, what a block-sparse kernel sees
+            masked = logits.masked_fill(causal[None, None], float("-inf"))
+            padded = torch.nn.functional.pad(masked, (0, nb * BLOCK - n), value=float("-inf"))
+            rec["lse"] = padded.view(hkv, g, P, nb, BLOCK).logsumexp(-1).half().cpu()   # [Hkv, G, P, nb]
+            rec["q"] = q.view(hkv, g, P, -1).half().cpu()                                  # [Hkv, G, P, D]
+        CTX["records"].append(rec)
     return out
 
 
@@ -243,6 +249,7 @@ def main(argv=None):
     p.add_argument("--positions", type=int, default=32)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--gpu-lock", default="results/gpu.lock")
+    p.add_argument("--dump-steps", action="store_true", help="save per-step block log-sum-exp and selections")
     args = p.parse_args(argv)
 
     import pandas as pd
@@ -262,11 +269,15 @@ def main(argv=None):
         t0 = time.time()
         for d, items in ctxs.items():
             for ci, ids in enumerate(items):
-                CTX.update(active=True, positions=args.positions, records=[])
+                CTX.update(active=True, positions=args.positions, records=[], dump=args.dump_steps)
                 with torch.inference_mode():
                     model(input_ids=torch.tensor([ids], device=model.device), use_cache=False, logits_to_keep=1)
                 CTX["active"] = False
                 rows += summarize(d, ci, CTX["records"])
+                if args.dump_steps:
+                    (args.out / "steps").mkdir(parents=True, exist_ok=True)
+                    np.savez_compressed(args.out / "steps" / f"{d}_{ci}.npz", **{
+                        f"L{r['layer']}_{key}": r[key].numpy() for r in CTX["records"] for key in ("lse", "per_head", "q")})
                 for r in CTX["records"]:
                     sel[f"{d}/{ci}/L{r['layer']}/per_head"] = r["per_head"].numpy()
                     sel[f"{d}/{ci}/L{r['layer']}/shared"] = r["shared"].numpy()

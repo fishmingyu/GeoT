@@ -59,3 +59,40 @@ Caveats: training-free selection on a dense-trained model; teacher-forced
 positions on human or tool text rather than the model's own generations;
 one context length. A model trained with sparse attention (MiniCPM4.1-8B,
 InfLLM-v2) is the next check.
+
+## When to recompute: policy simulation (`reuse_policy.py`)
+
+Same model and rule, 96 teacher-forced decode positions per context
+(`results/sparse_attn/steps_qwen35_9b_16k`). A policy decides at which steps
+to recompute the selection; otherwise it reuses the last one plus the init
+and local blocks. Loss = mean recall lost relative to recomputing every
+step; p95 = 95th percentile over (context, layer, KV head) sequences.
+
+| Policy | Recompute rate agent / chat / kg / multidoc | Loss | p95 loss |
+| --- | --- | --- | --- |
+| fixed every 2 steps | 0.50 / 0.50 / 0.50 / 0.50 | 0.072 / 0.008 / 0.028 / 0.015 | 0.190 / 0.022 / 0.050 / 0.028 |
+| fixed every 4 steps | 0.25 (all) | 0.111 / 0.013 / 0.060 / 0.036 | 0.280 / 0.037 / 0.104 / 0.063 |
+| random, rate 0.2 | 0.21 (all) | 0.119 / 0.020 / 0.090 / 0.049 | 0.278 / 0.052 / 0.162 / 0.095 |
+| local-mass drift, tau 0.02 | 0.20 / 0.13 / 0.19 / 0.15 | 0.118 / 0.029 / 0.115 / 0.086 | 0.242 / 0.081 / 0.225 / 0.181 |
+| query cosine < 0.6 | 0.62 / 0.25 / 0.43 / 0.34 | 0.015 / 0.008 / 0.025 / 0.016 | 0.036 / 0.020 / 0.041 / 0.032 |
+| query cosine < 0.7 | 0.78 / 0.44 / 0.61 / 0.55 | 0.005 / 0.004 / 0.011 / 0.007 | 0.014 / 0.010 / 0.021 / 0.014 |
+| oracle, loss > 0.02 | 0.68 / 0.17 / 0.56 / 0.40 | 0.000 / 0.002 / 0.000 / 0.004 | 0.005 / 0.007 / 0.003 / 0.006 |
+
+- The kernel-visible signal (growth of the attended mass share in the init
+  and local blocks, acted on one step late) is no better than random
+  recomputation at the same rate. It does not work.
+- Gating on query similarity to the last recompute tracks the oracle: one
+  threshold yields a high rate on agent contexts and a low one on chat, in
+  the oracle's order, with losses near the oracle's.
+
+**Prior work.** Query-similarity-guided top-k reuse with periodic exact
+refresh is ReTopK (arXiv 2607.27692), and step-to-step reuse of selected
+blocks is measured and exploited by PRR (arXiv 2606.30389, about 68% of
+blocks reused, consistent with 63-81% here), LFPS (arXiv 2506.15704) and
+the KV-cache systems HiSparse (arXiv 2608.07009) and AVSG
+(arXiv 2609.37538); cross-layer index sharing by CLSA (arXiv 2606.06467),
+IndexCache and Kascade. The gating policy above is therefore not a new
+method. What these measurements add is the size of the task dependence
+(the oracle recompute rate is 0.68 on agent trajectories vs. 0.17 on chat
+at the same loss target) and that fixed schedules tuned on chat-like text
+lose 5-9x more recall on agent contexts.
