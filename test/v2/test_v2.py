@@ -234,3 +234,17 @@ def test_rowblock_spmm_with_heavy_rows():
     df = run_workload(SpMMWorkload(), records([g], (40, 64)), variant_names=names, warmup=1, reps=3, verbose=False)
     ran = df[df.status != "unsupported"]
     assert len(ran) > 0 and (ran.status == "ok").all(), ran[["variant", "status"]].to_string()
+
+
+@cuda
+def test_routed_decode_attention_matches_reference():
+    from geot.routing import reference_routed_attention, route_units, routed_decode_attention, unit_summaries
+    torch.manual_seed(0)
+    for B, L, unit, n_sel, sink, recent in ((2, 2048, 4, 40, 64, 64), (1, 4096, 16, 9, 0, 0), (3, 1024, 64, 2, 32, 16)):
+        k = torch.randn(B, L, 4, 256, device="cuda", dtype=torch.bfloat16)
+        v = torch.randn_like(k)
+        q = torch.randn(B, 16, 256, device="cuda", dtype=torch.bfloat16)
+        units = route_units(q, unit_summaries(k, unit), n_sel)
+        out = routed_decode_attention(q, k, v, units, unit, sink=sink, recent=recent)
+        ref = reference_routed_attention(q, k, v, units, unit, sink=sink, recent=recent)
+        assert (out.float() - ref).abs().max().item() < 2e-2

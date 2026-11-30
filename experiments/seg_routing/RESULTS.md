@@ -72,25 +72,74 @@ questions that exactly one side answers.
 | fields vs. block6 | 2% / 5% / 10% | -1.2 / +2.0 / +1.2 | [-3.9, +1.6] / [-0.4, +4.3] / [0.0, +2.7] | 5/8, 7/2, 3/0 |
 | token top-k vs. block4 | 2% / 5% / 10% | +1.2 / +0.4 / 0.0 | all include 0 | 5/2, 2/1, 1/1 |
 
+## 3. Time per decode step (one full-attention layer)
+
+`bench_routed_decode.py` times, as CUDA-graph replays with L2 flushed, one
+decode step of one Qwen3.5-9B full-attention layer (4 KV x 4 query heads,
+head dim 256, bf16, contiguous cache): router (score all BF16 unit
+summaries + top-k) plus `geot.routing.routed_decode_attention` (gather the
+selected units plus 64 sink and 64 recent tokens, tensor-core dot products,
+split-KV merge), against FlashInfer's tensor-core batch decode over the
+whole cache. No other process used the GPU. Speedup over FlashInfer:
+
+| Batch, context | 4-token @2% | 16-token @2% | 16-token @5% | 64-token @10% |
+| --- | --- | --- | --- | --- |
+| 1, 8k | 0.67 | 0.79 | 0.77 | 0.78 |
+| 1, 32k | 1.02 | 1.51 | 1.37 | 1.34 |
+| 1, 128k | 2.10 | 2.70 | 2.35 | 2.61 |
+| 8, 32k | 3.06 | 5.15 | 4.33 | 3.77 |
+| 8, 128k | 4.62 | 9.16 | 6.83 | 5.91 |
+| 32, 32k | 4.70 | 9.99 | 7.36 | 6.08 |
+| 32, 128k | 5.75 | 14.02 | 9.39 | 7.33 |
+
+(`results/seg_routing/bench/bench.csv` has all 81 configurations: batch 1 /
+8 / 32, context 8k / 32k / 128k, units 4 / 16 / 64, budgets 2 / 5 / 10%.)
+
+- Against the continuation test: **4-token units fail the speed half.**
+  At 2% they are more accurate than 64-token blocks at 10% (0.414 vs. 0.344)
+  but slower in every configuration, because the router scans 16x more
+  summaries: it takes 57-69% of the routed time (median), against 34-51% for
+  16-token and 21-38% for 64-token units.
+- **16-token units pass both halves.** At 2% they are more accurate than
+  64-token blocks at 10% (0.383 vs. 0.344) and faster everywhere except
+  batch 1 at 8k (equal); at 5% they match dense accuracy (0.414) and are
+  faster than 64-token blocks at 10% at batch 8 and 32 for every context
+  length, but not at batch 1 (equal at 8k-32k, 10% slower at 128k).
+- Short contexts at batch 1 are slower than dense decode for every unit
+  (0.64-0.83x): fixed per-step costs dominate.
+- The kernel is not yet efficient. Reading every token it is 1.11-1.58x
+  slower than FlashInfer, and the selected-KV part reaches 0.5-1.5 TB/s at
+  batch 32 against FlashInfer's 1.8-1.9 TB/s on the full cache. All gains
+  above come from reading less KV.
+- Building the 16-token summaries once per context costs 0.24-30 ms
+  (batch 1 at 8k to batch 32 at 128k).
+- These are per-layer numbers. Qwen3.5-9B has 8 full-attention layers in 32;
+  the Gated DeltaNet and MLP layers are unaffected. A rough estimate for
+  batch 32 at 128k (dense attention about 73 ms per step across the 8
+  layers, about 10 ms for streaming the 18 GB of weights) puts the
+  end-to-end step at about 4-5x faster with 16-token units at 5%; at batch 1
+  and 8k attention is about 3% of the step and nothing is gained. This
+  estimate is not a measurement.
+
 ## What it says
 
 - Units of 4-16 tokens keep dense accuracy at a 2-5% KV budget; 64-128-token
-  blocks lose 8-15 points even at 10%. 4-token units at 2% (0.414) beat
-  64- and 128-token blocks at 10% (0.344 / 0.332), i.e. better accuracy at a
-  5x smaller budget.
-- The cliff is between 16 and 64 tokens. 4 vs. 16 is not significant (at
-  most +3.1 points at 2%). Quest's 16-token pages already sit on the good
-  side.
-- Semantic segments add nothing over fixed blocks of the same size, so the
-  routing unit should be chosen for size, not meaning.
-- This is the accuracy half of the plan's continuation test. The other half
-  is cost: scanning unit summaries (BF16 summaries of 4-token units are a
-  quarter of the K cache), selecting, and gathering the chosen KV must be
-  timed end to end per output token against dense decode. Two-level indexes
-  that cut the scan already exist (HISA).
+  blocks lose 8-15 points even at 10%. The cliff is between 16 and 64
+  tokens; 4 vs. 16 is not significant.
+- Semantic segments add nothing over fixed blocks of the same size.
+- With cost included, 16 tokens is the sweet spot here: more accurate at a
+  2% budget than 64-token blocks at 10%, and faster per step in every
+  configuration but batch 1 at 8k (equal). 4-token units lose the time they save on KV to the router
+  scan. Quest's 16-token pages already sit at this point, and two-level
+  indexes that shrink the scan exist (HISA), so the granularity finding
+  itself is not new; what this adds is a measured accuracy-and-time
+  trade-off for training-free routing on a hybrid model.
 
 ## Caveats
 
 One model, one task, training-free routers, short answers (dense exact
-match 42%), contexts of about 3k tokens. Prefill is dense; routing applies
-to decode only, from the first answer token on.
+match 42%). Accuracy was measured on contexts of about 3k tokens, timing on
+8k-128k tokens with the same budget fractions; whether the fractions keep
+accuracy on long contexts is untested. Prefill is dense; routing applies to
+decode only, from the first answer token on. The timing uses random K / V
+of the right shapes, a contiguous cache and one layer.
