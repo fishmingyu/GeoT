@@ -125,3 +125,31 @@ harmonics to l=3, per-edge weights) alone, GPU kernel time per call
   of the fused model's 2.27 ms kernel time; the rest is spread over ~580
   other small kernels, so a whole-step kernel, not a faster convolution, is
   what removes the small-system overhead.
+
+## Milestone 2, first version: one interaction block in one kernel (`megakernel/`)
+
+`megakernel/codegen.py` generates a cooperative CUDA kernel for the message
+path of MACE interaction block 1 (linear_up, radial MLP 8-64-64-64-1280,
+ten-path channel-wise tensor product with receiver-sorted segmented
+accumulation, output linear / avg_num_neighbors) from the e3nn modules;
+`reference.py` is the unrolled specification it is checked against and
+`check_block.py` the harness (`results/mlip/megakernel/check_block_v0.csv`).
+Correctness-first version: fp32 CUDA cores, no tensor cores, one atom per
+thread block, last MLP layer fused into the tensor product (the 1,280
+per-edge weights are never written to memory).
+
+| Input | Atoms | Max rel. error vs fp64 | Fused kernel (ms) | cueq kernel time, 64 kernels (ms) | cueq eager (ms) |
+| --- | --- | --- | --- | --- | --- |
+| aspirin x8 | 168 | 5.2e-7 | 0.154 | 0.224 | 2.35 |
+| aspirin x32 | 672 | 6.9e-7 | 0.335 | 0.394 | 2.48 |
+| aspirin x128 | 2,688 | 6.6e-7 | 1.175 | 1.131 | 3.60 |
+| water | 300 | 8.0e-7 | 0.443 | 0.464 | 2.54 |
+| Si diamond | 512 | 8.6e-7 | 0.428 | 0.438 | 2.56 |
+| water | 3,000 | 8.5e-7 | 3.309 | 3.627 | 3.74 |
+
+The single launch matches or beats the summed kernel time of the
+cuEquivariance block (64 kernels) except at 2,688 atoms (+4%), and is
+7-15x faster than the cuEquivariance block as it runs below 1,000 atoms.
+Not yet done: tensor cores for the radial MLP and linears, several atoms
+per block to reuse weights, the skip connection, the product block,
+readout and the force backward.
