@@ -220,13 +220,39 @@ than the seed. Both inherit the row-split weakness on skewed graphs
 transfer. At this model size and call budget the agents did not find the
 load-balancing schedule that captures the SpMM headroom.
 
+## Recheck: transfer from small OGB blocks
+
+The transfer study on branch `codex-transfer-study` fits a static policy on
+six ogbn-products row blocks (512-8,192 destination rows) and reports its
+gap to the oracle over 28 declared candidates: 12.4% on six source-test
+blocks and 81.0% on molecular (rMD17) batches. Those candidates predate the
+row-block kernels, so `recheck_graph_shift.py` re-times the same 36 graphs
+x 5 widths (180 inputs) once with all 48 current variants (6,936 entries,
+all correct, none sharing the GPU):
+
+| Candidate set | Fit-selected policy | Source-test gap | Molecular gap | Relational gap |
+| --- | --- | --- | --- | --- |
+| 28 declared | `tr_seg_pr_c32_f32` | 0.123 | 0.820 | 0.165 |
+| all 48 | `tr_seg_pr_c32_f32` | 0.139 | 1.354 | 0.165 |
+
+The study's numbers reproduce in this independent single-round run (12.3%
+and 82.0%). With row blocks available the source fit still picks the
+nnz-split segment kernel, since a few thousand rows give row blocks too few
+programs, while row blocks are much faster on the molecular batches: the
+transferred choice falls 2.35x behind the oracle there. The near-universal
+row-block result above holds for whole graphs; on small row blocks the best
+schedule changes, so the selection problem remains.
+
 ## What this says about the plan
 
-1. **For SpMM, one good load-balanced kernel removes most of the drift.**
-   With only libraries and simple kernels, choices tuned on one graph family
-   lost 15-27% on another (5.2x on bipartite). With row blocks a single
-   configuration is within 5-6% of the oracle overall and drift between
-   families drops to 2-5%. What is left comes from the one graph that does
+1. **For SpMM on whole graphs, one good load-balanced kernel removes most
+   of the drift.** With only libraries and simple kernels, choices tuned on
+   one graph family lost 15-27% on another (5.2x on bipartite). With row
+   blocks a single configuration is within 5-6% of the oracle on whole
+   graphs and drift between families drops to 2-5%. This does not hold for
+   small row blocks: a policy fit on 512-8,192-row ogbn-products blocks picks
+   an nnz-split kernel and loses 2.35x on molecular batches (see the
+   recheck above). What is left comes from the one graph that does
    not fit in L2: the best kernel for ogbn-products alone (a plain row
    split) loses 60% on atom graphs and 4.7x on bipartite graphs. A small
    portfolio (K = 4) covers 95% of inputs.
