@@ -170,6 +170,8 @@ def main(argv=None):
     p.add_argument("--variants", nargs="*", default=None)
     p.add_argument("--no-synthetic", action="store_true")
     p.add_argument("--model", default="Qwen/Qwen3.5-35B-A3B")
+    p.add_argument("--gpu-lock", default=os.environ.get("GEOT_GPU_LOCK", "results/gpu.lock"),
+                   help="lock file held (flock) for the whole run; '' disables")
     p.add_argument("--exclusive-wait", type=float, default=900.0,
                    help="seconds to wait for other GPU processes to leave before each measurement")
     p.add_argument("--cuda-graph", default=None, choices=["off", "prefer", "require"],
@@ -204,7 +206,9 @@ def main(argv=None):
     out_dir = Path(args.out or f"results/e0_{args.workload}_{time.strftime('%Y%m%d_%H%M%S')}")
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"{len(recs)} inputs -> {out_dir}", flush=True)
-    df = run_workload(w, recs, variant_names=args.variants, seed=args.seed,
+    from geot.harness.exclusive import gpu_lease
+    with gpu_lease(args.gpu_lock or None):
+        df = run_workload(w, recs, variant_names=args.variants, seed=args.seed,
                       warmup=args.warmup, reps=args.reps, cuda_graph=args.cuda_graph,
                       exclusive_wait_s=args.exclusive_wait)
     df.to_csv(out_dir / "table.csv", index=False)

@@ -8,6 +8,7 @@
 #   1. MoE routing traces of Qwen3.5-35B-A3B on four text domains (needs transformers >= 5)
 #   2. E0 for graph SpMM, MoE grouped GEMM, decode attention
 #   3. E1 proxy (tune on A, measure on B) for the plan's drift pairs
+#   4. Roofline: each workload as a fraction of the measured HBM / FLOP ceiling
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,3 +49,7 @@ python experiments/e1_drift.py "$OUT/e0_moe/table.csv" \
   --pair 'prefill->decode' --pair 'decode->prefill'
 python experiments/e1_drift.py "$OUT/e0_attn/table.csv" \
   --pair 'sharegpt->swe-agent' --pair 'swe-agent->sharegpt'
+
+# 4. Roofline: fraction of the measured hardware ceiling ---------------------
+python experiments/roofline.py "$OUT/e0_spmm/table.csv" "$OUT/e0_moe/table.csv" "$OUT/e0_attn/table.csv" \
+  --peaks "$OUT/peaks.json" --out "$OUT/roofline.json"

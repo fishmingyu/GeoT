@@ -16,6 +16,7 @@ v1 kernels below stay as they are and serve as the GeoT baseline and variant see
 | `geot/portfolio/` | greedy set cover over variants |
 | `experiments/e0_oracle.py` | E0: every baseline vs. the per-input oracle, best static variant, coverage curve |
 | `experiments/e1_drift.py` | E1 proxy: tune on distribution A, measure the gap on B |
+| `experiments/roofline.py` | each measurement as a fraction of the measured HBM / FLOP ceiling |
 | `experiments/collect_moe_routing.py` | per-layer routing dumps of Qwen3.5-35B-A3B on code / math / chat / multilingual text |
 | `experiments/run_all.sh` | reproduces everything in `experiments/RESULTS.md` |
 

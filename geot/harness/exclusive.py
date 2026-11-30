@@ -52,3 +52,34 @@ def wait_for_exclusive(device: torch.device | None = None, max_wait_s: float = 0
         time.sleep(poll_s)
         others = other_gpu_processes(device)
     return others
+
+
+class gpu_lease:
+    """Hold an exclusive `flock` on a shared lock file while timing.
+
+    Experiment scripts sharing a GPU agree on one lock file (E0 defaults to
+    `results/gpu.lock`, or $GEOT_GPU_LOCK), so two timing runs never overlap;
+    the NVML check above still catches processes that do not take the lock.
+    """
+
+    def __init__(self, path: str | os.PathLike | None):
+        self.path = path
+        self._f = None
+
+    def __enter__(self):
+        if self.path:
+            import fcntl
+
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            self._f = open(self.path, "a+")
+            fcntl.flock(self._f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        if self._f is not None:
+            import fcntl
+
+            fcntl.flock(self._f, fcntl.LOCK_UN)
+            self._f.close()
+            self._f = None
+        return False

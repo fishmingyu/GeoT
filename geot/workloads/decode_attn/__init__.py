@@ -93,7 +93,16 @@ class DecodeAttnWorkload(Workload):
             "kv_max": float(L.max()),
             "kv_total": float(L.sum()),
             "gqa_ratio": float(rec.num_q_heads // rec.num_kv_heads),
+            "kv_heads": float(rec.num_kv_heads),
+            "head_dim": float(rec.head_dim),
         }
+
+    def roofline(self, f: dict) -> tuple[float, float]:
+        # bf16 K and V of every cached token read once; q / out are negligible.
+        hkv, d = f.get("kv_heads", 2.0), f.get("head_dim", 256.0)
+        q_heads = hkv * f["gqa_ratio"]
+        bytes_ = f["kv_total"] * hkv * d * 2 * 2 + f["batch"] * q_heads * d * 2 * 2
+        return bytes_, 4.0 * f["kv_total"] * q_heads * d
 
     def tolerance(self, inp, variant):
         return (2e-2, 1e-2)

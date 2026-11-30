@@ -169,3 +169,34 @@ def test_other_gpu_processes_excludes_self():
     others = other_gpu_processes()
     assert os.getpid() not in others
     assert isinstance(wait_for_exclusive(max_wait_s=0), list)  # other processes may come and go
+
+
+def test_roofline_models_and_fraction():
+    from geot.harness.roofline import sol_fraction
+    from geot.workloads import get_workload
+    peaks = {"hbm_bytes_per_s": 2e12, "bf16_flops": 5e14, "fp32_flops": 4e13}
+    # memory-bound: 2 GB at 2 TB/s = 1 ms -> running in 2 ms is 50% of the ceiling
+    assert sol_fraction(2e9, 1e9, 2.0, peaks, "bf16_flops") == pytest.approx(0.5)
+    # compute-bound: 5e14 flops at 5e14 flop/s = 1 s
+    assert sol_fraction(1.0, 5e14, 1000.0, peaks, "bf16_flops") == pytest.approx(1.0)
+    spmm = get_workload("spmm").roofline({"feat_dim": 64, "nnz": 1000, "n_rows": 100, "n_cols": 100})
+    assert spmm == (1000 * 12 + 101 * 8 + 200 * 64 * 4, 2.0 * 1000 * 64)
+    moe = get_workload("moe").roofline({"assignments": 8, "active_experts": 8, "tokens": 1,
+                                        "hidden": 2048, "intermediate": 512})
+    assert moe[0] > 8 * 3 * 2048 * 512 * 2 and moe[1] == 2.0 * 8 * 3 * 2048 * 512
+    attn = get_workload("attn").roofline({"kv_total": 1000, "batch": 2, "gqa_ratio": 8, "kv_heads": 2, "head_dim": 256})
+    assert attn[0] == 1000 * 2 * 256 * 4 + 2 * 16 * 256 * 4
+
+
+def test_gpu_lease_is_exclusive(tmp_path):
+    import fcntl
+    from geot.harness.exclusive import gpu_lease
+    path = tmp_path / "gpu.lock"
+    with gpu_lease(str(path)):
+        with open(path, "a+") as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(path, "a+") as other:  # released on exit
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with gpu_lease(None):  # disabled
+        pass

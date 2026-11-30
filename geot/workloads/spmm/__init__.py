@@ -91,6 +91,14 @@ class SpMMWorkload(Workload):
             "empty_row_frac": float((deg == 0).mean()) if deg.size else 0.0,
         }
 
+    def roofline(self, f: dict) -> tuple[float, float]:
+        # col (int64) + val (fp32) per nonzero, rowptr (int64), X read once,
+        # out written once (fp32). Treating X as read once is optimistic: it
+        # assumes perfect reuse of gathered rows.
+        F, nnz = f["feat_dim"], f["nnz"]
+        bytes_ = nnz * 12 + (f["n_rows"] + 1) * 8 + (f["n_cols"] + f["n_rows"]) * F * 4
+        return bytes_, 2.0 * nnz * F
+
     def variants(self) -> list[Variant]:
         vs: list[Variant] = []
 
@@ -147,6 +155,16 @@ class SpMMWorkload(Workload):
             from torch_scatter import segment_csr
             rowptr, col, val, x = inp.rowptr, inp.col, inp.val, inp.x
             return lambda: segment_csr(x[col] * val[:, None], rowptr, reduce="sum")
+        # PyG's SparseTensor SpMM (torch_sparse CSR kernel), the path PyG GNN layers take.
+        def build_torch_sparse(inp: SpMMInput):
+            from torch_sparse import SparseTensor, matmul
+            a = SparseTensor(rowptr=inp.rowptr, col=inp.col, value=inp.val,
+                             sparse_sizes=(inp.n_rows, inp.x.shape[0]), is_sorted=True)
+            x = inp.x
+            return lambda: matmul(a, x, reduce="sum")
+        vs.append(Variant("pyg_torch_sparse", build_torch_sparse, family="pyg",
+                          requires=("torch_sparse",)))
+
         vs.append(Variant("torch_scatter_segment_csr", build_torch_scatter, family="pyg",
                           requires=("torch_scatter",),
                           supports=lambda i: i.col.numel() * i.feat_dim < (1 << 31)))
