@@ -1,0 +1,11 @@
+{
+  "cpu": "Intel(R) Xeon(R) Gold 5416S",
+  "platform": "Linux-6.9.9cxleak-x86_64-with-glibc2.39",
+  "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "flags": [
+    "-std=c++17",
+    "-O3",
+    "-shared",
+    "-fPIC"
+  ]
+}

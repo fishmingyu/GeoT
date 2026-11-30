@@ -74,14 +74,16 @@ To rerun the graph study, place the official ogbn-products raw files under `data
 
 ```bash
 python experiments/prepare_graph_shift.py
-python experiments/bench_graph_shift.py --out results/graph_shift
-python experiments/analyze_graph_shift.py results/graph_shift/table.csv --out results/graph_shift/analysis
-python experiments/time_graph_dispatch.py --analysis results/graph_shift/analysis --table results/graph_shift/table.csv --out results/graph_shift/host
+python experiments/prepare_degree_control.py --out data/traces/degree_control_v1
+python experiments/bench_graph_shift.py --out results/graph_shift_48
+python experiments/bench_graph_shift.py --manifest data/traces/degree_control_v1/manifest.json --out results/degree_control_48
+python experiments/analyze_graph_shift.py results/graph_shift_48/table.csv --out results/graph_shift_48/analysis
+python experiments/time_graph_dispatch.py --analysis results/graph_shift_48/analysis --table results/graph_shift_48/table.csv --out results/graph_shift_48/host
 python experiments/routing_controls.py data/traces/qwen35*.npz --out results/routing_stats
 python experiments/bench_routing_controls.py data/traces/qwen35*.npz --out results/routing_controls
 ```
 
-The row-boundary intervention preserves the CSR column stream and all tensor draws within each held-out OGB block. Its recorded rows are in `paper/evidence/degree_control.csv.gz`. The full-FFN routing and decode inputs for the source-trained experiments are available as compact archives of expert assignments and context lengths in the same directory.
+The row-boundary intervention preserves the CSR column stream and all tensor draws within each held-out OGB block. Its recorded rows are in `paper/evidence/degree_control_48.csv.gz`. The full-FFN routing and decode inputs for the source-trained experiments are available as compact archives of expert assignments and context lengths in the same directory.
 
 The 36 graph topologies and their hashes are bundled in `paper/evidence/graph_inputs.zip`. Extract the archive into `data/traces/graph_shift` to replay the graph panel without downloading the upstream datasets. The two serving archives contain only context lengths, group membership and expert IDs. The [serving protocol](experiments/agents/serving_gate.md) defines the source and target contrasts. `paper/evidence/timing_runtime.tar.gz` contains the exact Python modules and the compiled H100 extension used for the prospective timing runs. Each file digest is recorded in `runtime_manifest.json`.
 
@@ -99,7 +101,7 @@ python experiments/agents/measure_transfer.py --frozen paper/evidence/frozen_spm
 python experiments/agents/analyze_transfer.py results/replay_spmm/table.csv.gz --frozen paper/evidence/frozen_spmm_v1/frozen.json --protocol results/replay_spmm/protocol.json --out results/replay_spmm/analysis
 ```
 
-The graph and serving timing utilities require CUDA, Triton, PyTorch and NVML. The initial 28-candidate panel used the GeoT extension and the versions in `paper/evidence/graph_protocol.json`. A separate PyG measurement used the matching PyTorch 2.9 / CUDA 12.8 `torch_scatter` wheel. Clock ranges describe NVML samples during runs on the shared H100 PCIe. Operator measurements exclude layout preparation unless the variant performs it on every invocation.
+The graph and serving timing utilities require CUDA, Triton, PyTorch and NVML. The manuscript's graph results use all 48 SpMM candidates (`graph_shift_48.csv.gz`, `degree_control_48.csv.gz`, protocols in `graph_protocol_48.json` and `degree_protocol_48.json`). An earlier session timed the 28 candidates without the row-block, block-sparse and PyG kernels under the same protocol, with the original GeoT extension and the versions in `paper/evidence/graph_protocol.json`; its tables (`graph_shift.csv.gz`, `degree_control.csv.gz`) are kept, and `paper/check_evidence.py` verifies both. PyG's paths used the matching PyTorch 2.9 / CUDA 12.8 `torch_scatter` wheel. Host dispatch timings for the 48-candidate tree from three repeated runs are in `dispatch_cost_48.csv.gz`. Clock ranges describe NVML samples during runs on the shared H100 PCIe. Operator measurements exclude layout preparation unless the variant performs it on every invocation.
 
 ## v1
 

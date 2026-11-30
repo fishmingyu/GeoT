@@ -58,21 +58,41 @@ def verify():
         assert len(doc["graphs"])==36
         for graph_info in doc["graphs"]:
             assert hashlib.sha256(z.read(graph_info["path"])).hexdigest()==graph_info["sha256"]
-    graph=pd.read_csv(evidence/"graph_shift.csv.gz")
-    within_round(graph,15120)
-    meta,values,names,_=panel(graph)
-    static,_=best_static(values[meta.split.eq("fit")])
-    ratio=values[:,static]/values.min(axis=1)
-    for source,expected in [("ogbn-products",12.4),("rmd17",81.0),("rel-f1",16.9)]:
-        sel=meta.source.eq(source)&~meta.split.eq("fit")
-        observed=100*np.expm1(np.log(ratio[sel]).mean())
-        np.testing.assert_allclose(observed,expected,atol=.051)
+    # Primary panel: all 48 candidates. The earlier 28-candidate session is checked as well.
+    first=json.loads((evidence/"graph_protocol.json").read_text())
+    for name in ("graph","degree"):
+        late=json.loads((evidence/f"{name}_protocol_48.json").read_text())
+        early=json.loads((evidence/f"{name}_protocol.json").read_text())
+        assert late["manifest_sha256"]==early["manifest_sha256"] and set(early["candidates"])<set(late["candidates"])
+        assert len(late["candidates"])==48 and late["candidates"]==json.loads((evidence/"graph_protocol_48.json").read_text())["candidates"]
+    assert len(first["candidates"])==28
+    panels=[("_48",25920,12960,[14.0,135.8,17.1],[13.98,13.25,41.93]),
+            ("",15120,7560,[12.4,81.0,16.9],[12.46,12.45,41.42])]
+    for tag,n_graph,n_degree,expected_gaps,expected_control in panels:
+        graph=pd.read_csv(evidence/f"graph_shift{tag}.csv.gz")
+        within_round(graph,n_graph)
+        meta,values,names,_=panel(graph)
+        static,_=best_static(values[meta.split.eq("fit")])
+        assert names[static]=="tr_seg_pr_c32_f32"
+        ratio=values[:,static]/values.min(axis=1)
+        for source,expected in zip(["ogbn-products","rmd17","rel-f1"],expected_gaps):
+            sel=meta.source.eq(source)&~meta.split.eq("fit")
+            observed=100*np.expm1(np.log(ratio[sel]).mean())
+            np.testing.assert_allclose(observed,expected,atol=.051)
+        with tempfile.TemporaryDirectory() as temp:
+            degree=pd.read_csv(evidence/f"degree_control{tag}.csv.gz")
+            within_round(degree,n_degree)
+            result=degree_analysis(degree,[dict(fold="products_transfer",fallback=names[static])],Path(temp))
+            gaps=result.set_index("treatment").gap_pct
+            np.testing.assert_allclose(gaps[["observed","permuted","balanced"]],expected_control,atol=.0051)
+        if tag=="_48":
+            winner=pd.Series(np.asarray(names)[values.argmin(axis=1)],index=meta.index)
+            molecular=winner[meta.source.eq("rmd17")]
+            assert molecular.str.startswith("tr_bsr").sum()==31 and molecular.str.startswith("tr_rowblock").sum()==31
+            assert not winner[~meta.source.eq("rmd17")].str.startswith("tr_bsr").any()
+            pyg=values[:,names.index("torch_scatter_segment_csr")]/values.min(axis=1)
+            np.testing.assert_allclose([pyg.min(),np.exp(np.log(pyg).mean())],[2.19,5.10],atol=.0051)
     with tempfile.TemporaryDirectory() as temp:
-        degree=pd.read_csv(evidence/"degree_control.csv.gz")
-        within_round(degree,7560)
-        result=degree_analysis(degree,[dict(fold="products_transfer",fallback=names[static])],Path(temp))
-        gaps=result.set_index("treatment").gap_pct
-        np.testing.assert_allclose(gaps[["observed","permuted","balanced"]],[12.46,12.45,41.42],atol=.0051)
         routing=pd.read_csv(evidence/"routing_controls_v1.csv.gz")
         within_round(routing,4032)
         fit,_,pairs=routing_analysis(routing,Path(temp))

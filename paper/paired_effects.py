@@ -17,10 +17,10 @@ from geot.harness.metrics import best_static
 
 
 def points(out):
-    graph=pd.read_csv(HERE/"evidence/graph_shift.csv.gz")
+    graph=pd.read_csv(HERE/"evidence/graph_shift_48.csv.gz")
     meta,t,names,_=panel(graph)
     j,_=best_static(t[meta.split=="fit"])
-    degree=degree_analysis(pd.read_csv(HERE/"evidence/degree_control.csv.gz"),
+    degree=degree_analysis(pd.read_csv(HERE/"evidence/degree_control_48.csv.gz"),
                              [dict(fold="products_transfer",fallback=names[j])],out/"row")
     degree=degree[degree.treatment!="observed"].set_index("treatment")
     data=degree[["oracle_latency_ratio","fixed_latency_ratio"]].copy()

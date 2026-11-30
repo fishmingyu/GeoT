@@ -16,7 +16,7 @@ DOMAINS = [("ogbn-products","OGB blocks"), ("rel-f1","Rel-F1"), ("rmd17","rMD17"
 
 
 def results(out):
-    analyze(pd.read_csv(ROOT/"evidence/graph_shift.csv.gz"), out, 4)
+    analyze(pd.read_csv(ROOT/"evidence/graph_shift_48.csv.gz"), out, 4)
     detail = pd.read_csv(out/"per_input.csv")
     summary = pd.read_csv(out/"summary.csv")
     cols = ["train_static","portfolio_oracle","regret_tree"]
