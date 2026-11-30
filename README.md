@@ -1,37 +1,56 @@
 # GeoT: Tensor Centric Library for Graph Neural Network via Efficient Segment Reduction on GPU
 
-## v2 (in progress): input-adaptive kernel portfolios
+## v2 (research branch): where irregular kernels leave headroom, and who captures it
 
-GeoT v2 generalises GeoT's "pick the kernel config from the input" idea to irregular
-operators beyond GNNs: graph SpMM / segment reduce, MoE grouped GEMM, and varlen decode
-attention. Offline, a set of kernel variants is generated per input region and compressed
-into a small portfolio; online, a dispatcher picks one from cheap metadata features. The
-v1 kernels below stay as they are and serve as the GeoT baseline and variant seed.
+GeoT v2 measures, on real inputs and against measured hardware ceilings, how far
+today's kernels for irregular operators are from a per-input oracle, whether the best
+kernel moves with the input distribution, and whether new kernels (hand-written or
+agent-generated) capture the gap. Three workloads: graph SpMM / segment reduce, MoE
+expert FFN (grouped GEMM) and paged decode attention, plus a study of routed sparse
+decode attention over long knowledge-graph contexts on a hybrid model (Qwen3.5). The v1
+kernels below stay as they are and serve as a baseline.
+
+Findings so far (one H100 PCIe; details, numbers and caveats in
+[`experiments/RESULTS.md`](experiments/RESULTS.md) and
+[`experiments/seg_routing/RESULTS.md`](experiments/seg_routing/RESULTS.md)):
+
+- **MoE and decode attention** run at 71-99% of the bandwidth ceiling in the regimes that
+  dominate serving, and their libraries already adapt per input; routing skew and
+  request-length shifts do not move the best kernel.
+- **Graph SpMM** is far from the ceiling and its best kernel changes with the graph. A
+  degree-sorted row-block Triton kernel with an adaptive long-row split is 1.26x faster
+  than the best of 36 earlier variants (per-input best, geomean over 64 inputs) and about
+  1.7x faster than cuSPARSE and GeoT v1, reaching the L2-gather reference on atom graphs.
+- **Agent-generated kernels** from a local 7B / 30B coder model (3 calls each) stay 2.4-3.1x
+  behind the oracle and never beat the row blocks.
+- **Routed decode attention**: on 3k-8k-token KG contexts, 16-token units at a 5% KV budget
+  keep dense accuracy and are 1.15-10.7x faster per attention layer; on the hybrid model
+  the whole decode step gains 1.0-1.9x, bounded by attention's share of the step.
+  Semantic segments (triples, entities) are no better than fixed blocks of the same size.
 
 | Path | What |
 | --- | --- |
-| `geot/harness/` | timing (L2 flush, warmup, per-rep CUDA events, median), FP32 correctness, gap / p90 / coverage |
-| `geot/workloads/{spmm,moe_gemm,decode_attn}/` | reference, metadata features, known variants (library baselines + Triton families) |
-| `geot/traces/` | graph generators + OGB, MoE routing hooks, continuous-batching KV-length simulator |
+| `geot/harness/` | timing (L2 flush, warm-up, CUDA events or graph replay), FP32 correctness, gap / p90 / coverage, roofline ceilings, GPU exclusivity (NVML check + shared `flock`) |
+| `geot/workloads/{spmm,moe_gemm,decode_attn}/` | reference, metadata features, variants: library baselines and Triton families (row split, segment PR / SR, block-sparse tensor-core, degree-sorted row blocks) |
+| `geot/traces/` | OGB loaders, crystal / water / synthetic graphs, Morton ordering, MoE routing hooks, continuous-batching KV-length simulator |
 | `geot/portfolio/` | greedy set cover over variants |
-| `experiments/e0_oracle.py` | E0: every baseline vs. the per-input oracle, best static variant, coverage curve |
-| `experiments/e1_drift.py` | E1 proxy: tune on distribution A, measure the gap on B |
-| `experiments/roofline.py` | each measurement as a fraction of the measured HBM / FLOP ceiling |
+| `geot/routing/` | unit summaries, top-k routing and a gather decode-attention kernel |
+| `experiments/e0_oracle.py`, `e1_drift.py`, `roofline.py`, `run_all.sh` | E0 oracle gaps, E1 drift proxy, ceilings; `run_all.sh` reproduces `experiments/RESULTS.md` |
+| `experiments/eval_agent_spmm.py`, `experiments/agent_kernels/` | frozen agent kernels timed against the full SpMM panel |
+| `experiments/seg_routing/` | routing-unit study: attention-mass recall, routed-decode accuracy, per-layer and whole-step timing |
 | `experiments/collect_moe_routing.py` | per-layer routing dumps of Qwen3.5-35B-A3B on code / math / chat / multilingual text |
-| `experiments/run_all.sh` | reproduces everything in `experiments/RESULTS.md` |
 
 ```bash
 python setup.py build_ext --inplace              # optional: GeoT CUDA baseline
-python experiments/e0_oracle.py spmm --scale small --ogb ogbn-arxiv ogbn-products --crystals
-python experiments/e0_oracle.py moe              # synthetic routing; --trace for real dumps
-python experiments/e0_oracle.py attn --source sharegpt swe-agent
-python experiments/e1_drift.py results/<run>/table.csv --pair 'ogb->crystal'
+bash experiments/run_all.sh                      # E0 / E1 / roofline for all three workloads
+python experiments/eval_agent_spmm.py --kernel ddot_7b=experiments/agent_kernels/ddot_qwen25coder7b.py --out results/agent_spmm
+python experiments/seg_routing/bench_routed_decode.py --out results/seg_routing/bench
 pytest test/v2 -q
 ```
 
-Environment used for `experiments/RESULTS.md`: one H100 PCIe 80GB, torch 2.9 (CUDA 12.8),
-Triton 3.5, vLLM 0.11.2, FlashInfer 0.5.2; `ogb` and `ase` for the graph sources;
-transformers >= 5 only for collecting Qwen3.5 routing traces.
+Environment used for the results: one H100 PCIe 80GB, torch 2.9 (CUDA 12.8), Triton 3.5,
+vLLM 0.11.2, FlashInfer 0.5.2, PyG torch_sparse 0.6.18; `ogb` and `ase` for the graph
+sources; transformers >= 5 for Qwen3.5 (routing traces and the routing study).
 
 In conda environments FlashInfer's JIT ops need the system `libstdc++`; the experiment
 scripts and `test/v2/conftest.py` preload it.
