@@ -36,3 +36,37 @@ atoms) and reports the fused convolution at 44-65% of MACE GPU time;
 TorchMD-Net 2.0 attributes the small-system plateau to launch overhead and
 uses CUDA graphs. No whole-step (forward + force backward) persistent
 kernel for an equivariant MLIP was found.
+
+## Size sweep and headroom (`baselines_mace.py`)
+
+Every (backend, input) pair in a fresh process
+(`results/mlip/baselines_mace/baselines.csv`). "Best available" is the
+fastest of eager execution and CUDA-graph replay over the three backends;
+only e3nn can be captured (replay matches eager within 1e-7 eV/A), the
+cuEquivariance 0.14 kernels invalidate stream capture even for the forward
+pass alone, and no synchronizing op is reported by
+`torch.cuda.set_sync_debug_mode("error")`. "Busy" is GPU kernel time per
+evaluation of the fused-convolution backend: what a perfect capture of the
+fastest kernels would approach.
+
+| Input | Atoms | Best available (ms) | Fused busy (ms) | Ratio | Kernels |
+| --- | --- | --- | --- | --- | --- |
+| aspirin x8 | 168 | 5.45 (e3nn graph) | 1.44 | 3.8 | 578 |
+| aspirin x32 | 672 | 15.77 (e3nn graph) | 2.27 | 6.9 | 585 |
+| aspirin x128 | 2,688 | 26.55 (fused, eager) | 6.32 | 4.2 | 596 |
+| aspirin x512 | 10,752 | 33.62 (fused, eager) | 23.12 | 1.5 | 595 |
+| water | 300 | 15.72 (e3nn graph) | 2.29 | 6.9 | 582 |
+| water | 3,000 | 26.36 (cueq, eager) | 13.70 | 1.9 | 594 |
+| water | 9,000 | 43.00 (fused, eager) | 41.49 | 1.04 | 594 |
+| water | 30,000 | 139.30 (fused, eager) | 137.57 | 1.01 | 608 |
+| Si diamond | 512 | 17.55 (e3nn graph) | 2.29 | 7.7 | 581 |
+| Si diamond | 4,096 | 28.14 (cueq, eager) | 12.31 | 2.3 | 594 |
+| Si diamond | 32,768 | 97.45 (fused, eager) | 96.49 | 1.01 | 593 |
+
+Below about 5,000 atoms the fastest kernels exist but cannot be replayed
+without launch overhead, leaving 2-8x between what runs today and the
+fused backend's own kernel time; from about 10,000 atoms the step is
+compute-bound. In the small cases the ~580 kernels average 2.5-4 us each,
+so even the busy floor is mostly per-kernel fixed cost that one persistent
+kernel would not pay. Missing baselines: torch.compile, OpenEquivariance,
+JET-MLIPs.
