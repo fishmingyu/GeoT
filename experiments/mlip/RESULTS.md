@@ -182,3 +182,43 @@ also below the summed kernel time of the 222 cuEquivariance kernels (which
 cannot be replayed back to back) for small inputs and about equal at
 3,000-4,000 atoms. OpenEquivariance energy-only timings are not included
 yet. Next: the force backward.
+
+## Energy and forces in two kernel launches (`megakernel/codegen_step.py`)
+
+The forward kernel saves the symmetric-contraction inputs and readout
+pre-activations; a second cooperative kernel computes the forces (layer-1
+backward per receiver with sender-gradient atomics, grid barrier, layer-0
+backward), following the manual backward of `reference_bwd.py`. Optimized
+with transposed weight copies (coalesced reads in every transposed product
+and in the reduction into the last radial-MLP layer), hidden activations
+cached per edge chunk, and 12 edges per chunk at 3 blocks per SM
+(`check_step_v1*.csv`; every row timed on an otherwise idle GPU).
+
+| Input | Atoms | Force rel. error vs fp64 (MACE fp32) | Step: energy + forces (ms) | Best runnable baseline (ms) | Speedup |
+| --- | --- | --- | --- | --- | --- |
+| aspirin x8 | 168 | 4.9e-6 (1.0e-6) | 0.81 | 3.70 (OEQ + CUDA graph) | 4.6x |
+| aspirin x32 | 672 | 5.8e-6 (1.1e-6) | 2.01 | 10.11 (OEQ + CUDA graph) | 5.0x |
+| aspirin x128 | 2,688 | 6.4e-6 (1.6e-6) | 7.24 | 26.55 (fused cueq, eager) | 3.7x |
+| water | 300 | 3.3e-6 (8.2e-7) | 2.99 | 6.13 (OEQ + CUDA graph) | 2.1x |
+| Si diamond | 512 | 8.3e-6 (3.4e-6) | 2.72 | 8.56 (OEQ + CUDA graph) | 3.1x |
+| water | 3,000 | 5.1e-6 (1.2e-6) | 22.09 | 26.36 (cueq, eager) | 1.2x |
+| Si diamond | 4,096 | 8.8e-6 (5.6e-6) | 16.46 | 28.14 (cueq, eager) | 1.7x |
+
+Baselines are the per-input best of the earlier sweeps (`baselines_mace*.csv`:
+e3nn and OpenEquivariance with CUDA-graph replay, cuEquivariance eager),
+each measured in a fresh process. Force errors are 3-5x MACE's own fp32
+error (fast-math and different accumulation order) and well inside what MD
+needs:
+
+NVE MD (`md_nve.py`, `results/mlip/megakernel/md_nve_aspirin8.json`): 8
+aspirin molecules, 168 atoms, 2,000 velocity-Verlet steps of 0.5 fs (1 ps),
+neighbour list rebuilt on the GPU every step. Total-energy drift 1.1e-4 eV
+with the kernels vs 0.9e-4 eV with MACE's e3nn forces; 0.89 ms per MD step
+with the kernels (including neighbour list and integrator) vs 34 ms with
+eager e3nn. The two trajectories agree within 0.002 A for the first 250 fs
+and then separate (0.19 A at 1 ps), as fp32 rounding differences grow in
+chaotic dynamics.
+
+Remaining: tensor cores (3xTF32) for the radial MLP and its backward, one
+launch instead of two, structure-adaptive schedules across molecules,
+liquids and crystals, and baselines against JET-MLIPs when available.
