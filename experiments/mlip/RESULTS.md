@@ -222,3 +222,26 @@ chaotic dynamics.
 Remaining: tensor cores (3xTF32) for the radial MLP and its backward, one
 launch instead of two, structure-adaptive schedules across molecules,
 liquids and crystals, and baselines against JET-MLIPs when available.
+
+## Does the step kernel need structure-adaptive schedules? No (`megakernel/schedule_sweep.py`)
+
+One MD step (energy + forces) timed for 18 backward schedules (edges per
+chunk 4-32 x minimum blocks per SM 2-4; 72 measurements, all on an idle GPU)
+on molecule batches (168-2,688 atoms, ~14 neighbours), liquid water (300 and
+3,000 atoms, ~54), Si (512 and 4,096, ~28) and Cu (4,000, ~43)
+(`results/mlip/megakernel/schedule_sweep.csv`).
+
+- The schedule matters: per input the slowest schedule is 1.13-1.39x the
+  fastest, and the worst schedule's geometric-mean gap to the per-input
+  oracle is 22.6%.
+- But the best schedule does not move with the structure: (12 edges, 3
+  blocks) is optimal on six of the eight inputs, its geometric-mean gap is
+  0.6%, and its largest loss is 4.9% (168 atoms). (8, 3) is within 4.7% on
+  every input.
+
+With one thread per channel, each edge's work is spread over the 128
+channels rather than over edges, so a receiver's degree changes how many
+times the edge loop runs but not how many threads are busy. A single schedule
+tuned once is enough; unlike the stand-alone SpMM kernels (where the best
+schedule flips between molecular and relational graphs), no per-input
+selection is needed inside this kernel.
