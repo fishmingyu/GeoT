@@ -33,7 +33,8 @@ from reference import blocks
 from reference_bwd import geometry_exprs
 from reference_full import contraction_terms
 
-MB = 16          # edges per backward chunk
+MB = 12          # edges per backward chunk (tuned: 8-12 best on H100 PCIe)
+MIN_BLOCKS = 3   # __launch_bounds__ minimum blocks per SM for the backward (tuned)
 
 
 @dataclass
@@ -109,8 +110,8 @@ def gen_linear_T(lin, src: str, stride: int, out_off: list[int], dst: str, in_of
     lines = []
     for r, (bi, bo, _) in enumerate(linear_mats(lin)):
         l = b_in[bi][2]
-        lines.append(f"    {{ const float* W = {wname} + {r} * {MUL * MUL} + u * {MUL};")
-        lines.append(f"      for (int v = 0; v < {MUL}; ++v) {{ const float wv = W[v];")
+        lines.append(f"    {{ const float* W = {wname} + {r} * {MUL * MUL} + u;")       # transposed copy: W[v * MUL + u]
+        lines.append(f"      for (int v = 0; v < {MUL}; ++v) {{ const float wv = W[v * {MUL}];")
         for k in range(2 * l + 1):
             lines.append(f"        {dst}[{in_off[bi] + k}] += wv * {src}[v * {stride} + {out_off[bo] + k}];")
         lines.append("      } }")
@@ -148,6 +149,13 @@ __device__ __forceinline__ void edge_geometry_vjp(float vx, float vy, float vz, 
 
 BWD = r"""
 #define MB @MB@
+#ifdef STEP_TIMERS
+#define TSTART() long long _t0 = clock64();
+#define TMARK(i) { __syncthreads(); if (threadIdx.x == 0) { long long _t1 = clock64(); atomicAdd(P.timers + (i), (unsigned long long)(_t1 - _t0)); _t0 = _t1; } }
+#else
+#define TSTART()
+#define TMARK(i)
+#endif
 __device__ __forceinline__ float dsilu_s(float z, float s) { const float g = 1.f / (1.f + __expf(-z)); return s * g * (1.f + z * (1.f - g)); }
 
 struct BParams {
@@ -155,13 +163,16 @@ struct BParams {
   const float *A0s, *A1s, *z1s, *up1;
   const float *R0, *R1a, *R1b;
   const float *L0_W1, *L0_W2, *L0_W3, *L0_W4, *L0_Wlin, *L0_Wsym, *L0_Wprod;
+  const float *L0_WlinT, *L0_WprodT, *L1_WlinT, *L1_WprodT, *L1_WupT, *L1_WscT;
+  const float *L0_W1T, *L0_W2T, *L0_W3T, *L0_W4T, *L1_W1T, *L1_W2T, *L1_W3T, *L1_W4T;
   const float *L1_W1, *L1_W2, *L1_W3, *L1_W4, *L1_Wlin, *L1_Wsym, *L1_Wprod, *L1_Wup, *L1_Wsc;
   float *dup1, *gh1, *forces;
+  unsigned long long* timers;
 };
 
 // recompute geometry and the radial MLP pre-activations for a chunk of edges; Z[3][MB*64]
 __device__ __forceinline__ void chunk_forward(const BParams& P, int r, int e0, int deg, float* Ysh, float* Fsh, float* Z,
-                                              const float* W1, const float* W2, const float* W3, float s, int u) {
+                                              float* Act, const float* W1, const float* W2, const float* W3, float s, int u) {
   const float rx = P.pos[3 * r], ry = P.pos[3 * r + 1], rz = P.pos[3 * r + 2];
   for (int t = u; t < deg; t += 128) {
     const int sd = P.senders[e0 + t];
@@ -172,43 +183,48 @@ __device__ __forceinline__ void chunk_forward(const BParams& P, int r, int e0, i
   for (int t = u; t < deg * 64; t += 128) {
     const int e = t >> 6, j = t & 63; float z = 0.f;
     for (int i = 0; i < 8; ++i) z += Fsh[e * 8 + i] * W1[i * 64 + j];
-    Z[t] = z;
+    Z[t] = z; Act[t] = silu_s(z, s);
   }
   __syncthreads();
-  for (int t = u; t < deg * 64; t += 128) {
+  float z2[MB * 64 / 128];
+  for (int t = u, c = 0; t < deg * 64; t += 128, ++c) {
     const int e = t >> 6, j = t & 63; float z = 0.f;
-    for (int i = 0; i < 64; ++i) z += silu_s(Z[e * 64 + i], s) * W2[i * 64 + j];
-    Z[MB * 64 + t] = z;
+    for (int i = 0; i < 64; ++i) z += Act[e * 64 + i] * W2[i * 64 + j];
+    z2[c] = z;
   }
   __syncthreads();
-  for (int t = u; t < deg * 64; t += 128) {
+  for (int t = u, c = 0; t < deg * 64; t += 128, ++c) { Z[MB * 64 + t] = z2[c]; Act[t] = silu_s(z2[c], s); }
+  __syncthreads();
+  for (int t = u, c = 0; t < deg * 64; t += 128, ++c) {
     const int e = t >> 6, j = t & 63; float z = 0.f;
-    for (int i = 0; i < 64; ++i) z += silu_s(Z[MB * 64 + e * 64 + i], s) * W3[i * 64 + j];
-    Z[2 * MB * 64 + t] = z;
+    for (int i = 0; i < 64; ++i) z += Act[e * 64 + i] * W3[i * 64 + j];
+    z2[c] = z;
   }
+  __syncthreads();
+  for (int t = u, c = 0; t < deg * 64; t += 128, ++c) { Z[2 * MB * 64 + t] = z2[c]; Act[t] = silu_s(z2[c], s); }
   __syncthreads();
 }
 
 // radial MLP backward from ga [MB*64] (gradient of the last hidden activation) to gF [MB*8]; uses gb as scratch
 __device__ __forceinline__ void chunk_mlp_backward(int deg, const float* Z, float* ga, float* gb, float* gF,
-                                                   const float* W1, const float* W2, const float* W3, float s, int u) {
+                                                   const float* W1T, const float* W2T, const float* W3T, float s, int u) {
   for (int t = u; t < deg * 64; t += 128) ga[t] *= dsilu_s(Z[2 * MB * 64 + t], s);
   __syncthreads();
   for (int t = u; t < deg * 64; t += 128) {
     const int e = t >> 6, i = t & 63; float g = 0.f;
-    for (int j = 0; j < 64; ++j) g += ga[e * 64 + j] * W3[i * 64 + j];
+    for (int j = 0; j < 64; ++j) g += ga[e * 64 + j] * W3T[j * 64 + i];
     gb[t] = g * dsilu_s(Z[MB * 64 + t], s);
   }
   __syncthreads();
   for (int t = u; t < deg * 64; t += 128) {
     const int e = t >> 6, i = t & 63; float g = 0.f;
-    for (int j = 0; j < 64; ++j) g += gb[e * 64 + j] * W2[i * 64 + j];
+    for (int j = 0; j < 64; ++j) g += gb[e * 64 + j] * W2T[j * 64 + i];
     ga[t] = g * dsilu_s(Z[t], s);
   }
   __syncthreads();
   for (int t = u; t < deg * 8; t += 128) {
     const int e = t >> 3, i = t & 7; float g = 0.f;
-    for (int j = 0; j < 64; ++j) g += ga[e * 64 + j] * W1[i * 64 + j];
+    for (int j = 0; j < 64; ++j) g += ga[e * 64 + j] * W1T[j * 8 + i];
     gF[t] = g;
   }
   __syncthreads();
@@ -231,7 +247,7 @@ __device__ __forceinline__ void chunk_forces(const BParams& P, int r, int e0, in
   if (u == 0) { atomicAdd(P.forces + 3 * r, fx); atomicAdd(P.forces + 3 * r + 1, fy); atomicAdd(P.forces + 3 * r + 2, fz); }
 }
 
-__global__ void __launch_bounds__(128) mace_backward(BParams P) {
+__global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
   cg::grid_group grid = cg::this_grid();
   const int u = threadIdx.x;
   extern __shared__ float smem[];
@@ -247,6 +263,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
   float* gF = gb + MB * 64;             // MB * 8
   float* vec = gF + MB * 8;             // 128 * 4 scratch
   float* red = vec + 128 * 4;           // 8
+  float* Act = red + 8;                 // MB * 64 hidden activations of the current chunk
 
   for (int a = blockIdx.x; a < P.n; a += gridDim.x) {
     for (int t = u; t < 512; t += 128) P.dup1[(size_t)a * 512 + t] = 0.f;
@@ -256,6 +273,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
 
   // ---------------- stage D: layer 1
   for (int r = blockIdx.x; r < P.n; r += gridDim.x) {
+    TSTART();
     const int e = P.elem[r];
     if (u < 16) { const float z = P.z1s[r * 16 + u]; vec[u] = dsilu_s(z, @READ_ACT@) * P.R1b[u]; }
     __syncthreads();
@@ -266,9 +284,9 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
     __syncthreads();
     float gB[@NB1@];
     for (int k = 0; k < @NB1@; ++k) gB[k] = 0.f;
-    { float s = 0.f; for (int v = 0; v < 128; ++v) s += P.L1_Wprod[u * 128 + v] * vec[v]; gB[0] = s; }
+    { float s = 0.f; for (int v = 0; v < 128; ++v) s += P.L1_WprodT[v * 128 + u] * vec[v]; gB[0] = s; }
     // layer-1 node-feature gradient: skip connection (0e) + readout 0 (0e); 1o part from linear_up^T in stage E
-    { float s = 0.f; for (int w = 0; w < 128; ++w) s += P.L1_Wsc[(e * 128 + u) * 128 + w] * vec[w];
+    { float s = 0.f; for (int w = 0; w < 128; ++w) s += P.L1_WscT[(e * 128 + w) * 128 + u] * vec[w];
       P.gh1[(size_t)r * 512 + u] = s + P.R0[u];
       for (int i = 0; i < 3; ++i) P.gh1[(size_t)r * 512 + 128 + 3 * u + i] = 0.f; }
     float A[16], gA[16];
@@ -280,11 +298,13 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
     __syncthreads();
     float gagg[@NMID1@];
     for (int k = 0; k < @NMID1@; ++k) gagg[k] = 0.f;
-    const float* L1_Wlin = P.L1_Wlin;
+    const float* L1_WlinT = P.L1_WlinT;
 @LINT1@
+    TMARK(0);
     for (int e0 = P.rowptr[r]; e0 < P.rowptr[r + 1]; e0 += MB) {
       const int deg = min(MB, P.rowptr[r + 1] - e0);
-      chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, P.L1_W1, P.L1_W2, P.L1_W3, @ACT1@, u);
+      chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, Act, P.L1_W1, P.L1_W2, P.L1_W3, @ACT1@, u);
+      TMARK(1);
       for (int t = u; t < deg * 4 * 128; t += 128) gx1p[t] = 0.f;
       for (int t = u; t < deg * 16; t += 128) gYs[t] = 0.f;
       for (int t = u; t < deg * 64; t += 128) ga[t] = 0.f;
@@ -296,7 +316,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += silu_s(Z[2 * MB * 64 + ee * 64 + i], @ACT1@) * wcol[i];
+          for (int i = 0; i < 64; ++i) w += Act[ee * 64 + i] * wcol[i];
           const size_t sb = (size_t)P.senders[e0 + ee] * 512;
           const float a0 = P.up1[sb + u];
           const float a1[3] = {P.up1[sb + 128 + 3 * u], P.up1[sb + 128 + 3 * u + 1], P.up1[sb + 128 + 3 * u + 2]};
@@ -307,14 +327,20 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
           }
           gwp[ee * 128 + u] = gw;
         }
+        TMARK(2);
         __syncthreads();
         for (int t = u; t < deg * 64; t += 128) {
-          const int ee = t >> 6, k = t & 63; float g = 0.f;
-          const float* W4row = P.L1_W4 + k * (@NPATHS1@ * 128) + p * 128;
-          for (int q = 0; q < 128; ++q) g += gwp[ee * 128 + q] * W4row[q];
-          ga[t] += g;
+          const int ee = t >> 6, k = t & 63; float g0 = 0.f, g1 = 0.f, g2 = 0.f, g3 = 0.f;
+          const float* WT = P.L1_W4T + (size_t)p * 128 * 64 + k;
+          const float* gr = gwp + ee * 128;
+          for (int q = 0; q < 128; q += 4) {
+            g0 += gr[q] * WT[q * 64]; g1 += gr[q + 1] * WT[(q + 1) * 64];
+            g2 += gr[q + 2] * WT[(q + 2) * 64]; g3 += gr[q + 3] * WT[(q + 3) * 64];
+          }
+          ga[t] += (g0 + g1) + (g2 + g3);
         }
         __syncthreads();
+        TMARK(3);
       }
       // sender scatter of the node-feature gradient (0e, 1o)
       for (int ee = 0; ee < deg; ++ee) {
@@ -322,8 +348,11 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
         atomicAdd(P.dup1 + sb + u, gx1p[(ee * 4) * 128 + u]);
         for (int i = 0; i < 3; ++i) atomicAdd(P.dup1 + sb + 128 + 3 * u + i, gx1p[(ee * 4 + 1 + i) * 128 + u]);
       }
-      chunk_mlp_backward(deg, Z, ga, gb, gF, P.L1_W1, P.L1_W2, P.L1_W3, @ACT1@, u);
+      TMARK(4);
+      chunk_mlp_backward(deg, Z, ga, gb, gF, P.L1_W1T, P.L1_W2T, P.L1_W3T, @ACT1@, u);
+      TMARK(5);
       chunk_forces(P, r, e0, deg, gYs, gF, red, u);
+      TMARK(6);
       __syncthreads();
     }
   }
@@ -331,14 +360,15 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
 
   // ---------------- stage E: layer 0
   for (int r = blockIdx.x; r < P.n; r += gridDim.x) {
+    TSTART();
     const int e = P.elem[r];
     // gh1 = skip + readout0 (from stage D) + linear_up1^T(dup1)
     float g0 = P.gh1[(size_t)r * 512 + u], g1[3] = {0.f, 0.f, 0.f};
     for (int t = u; t < 512; t += 128) vec[t] = P.dup1[(size_t)r * 512 + t];
     __syncthreads();
     for (int v = 0; v < 128; ++v) {
-      g0 += P.L1_Wup[u * 128 + v] * vec[v];
-      const float w1 = P.L1_Wup[128 * 128 + u * 128 + v];
+      g0 += P.L1_WupT[v * 128 + u] * vec[v];
+      const float w1 = P.L1_WupT[128 * 128 + v * 128 + u];
       g1[0] += w1 * vec[128 + 3 * v]; g1[1] += w1 * vec[128 + 3 * v + 1]; g1[2] += w1 * vec[128 + 3 * v + 2];
     }
     __syncthreads();
@@ -346,7 +376,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
     __syncthreads();
     float gB[@NB0@];
     for (int k = 0; k < @NB0@; ++k) gB[k] = 0.f;
-    const float* L0_Wprod = P.L0_Wprod;
+    const float* L0_WprodT = P.L0_WprodT;
 @PRODT0@
     float A[16], gA[16];
     for (int k = 0; k < 16; ++k) { A[k] = P.A0s[((size_t)r * 16 + k) * 128 + u]; gA[k] = 0.f; }
@@ -357,11 +387,13 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
     __syncthreads();
     float gagg[@NMID0@];
     for (int k = 0; k < @NMID0@; ++k) gagg[k] = 0.f;
-    const float* L0_Wlin = P.L0_Wlin;
+    const float* L0_WlinT = P.L0_WlinT;
 @LINT0@
+    TMARK(7);
     for (int e0 = P.rowptr[r]; e0 < P.rowptr[r + 1]; e0 += MB) {
       const int deg = min(MB, P.rowptr[r + 1] - e0);
-      chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, P.L0_W1, P.L0_W2, P.L0_W3, @ACT0@, u);
+      chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, Act, P.L0_W1, P.L0_W2, P.L0_W3, @ACT0@, u);
+      TMARK(8);
       for (int t = u; t < deg * 16; t += 128) gYs[t] = 0.f;
       for (int t = u; t < deg * 64; t += 128) ga[t] = 0.f;
       __syncthreads();
@@ -372,7 +404,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += silu_s(Z[2 * MB * 64 + ee * 64 + i], @ACT0@) * wcol[i];
+          for (int i = 0; i < 64; ++i) w += Act[ee * 64 + i] * wcol[i];
           const float a0 = P.up0[(size_t)P.senders[e0 + ee] * 128 + u];
           const float* Y = Ysh + ee * 16;
           float gw = 0.f;
@@ -381,17 +413,25 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
           }
           gwp[ee * 128 + u] = gw;
         }
+        TMARK(9);
         __syncthreads();
         for (int t = u; t < deg * 64; t += 128) {
-          const int ee = t >> 6, k = t & 63; float g = 0.f;
-          const float* W4row = P.L0_W4 + k * (@NPATHS0@ * 128) + p * 128;
-          for (int q = 0; q < 128; ++q) g += gwp[ee * 128 + q] * W4row[q];
-          ga[t] += g;
+          const int ee = t >> 6, k = t & 63; float g0 = 0.f, g1 = 0.f, g2 = 0.f, g3 = 0.f;
+          const float* WT = P.L0_W4T + (size_t)p * 128 * 64 + k;
+          const float* gr = gwp + ee * 128;
+          for (int q = 0; q < 128; q += 4) {
+            g0 += gr[q] * WT[q * 64]; g1 += gr[q + 1] * WT[(q + 1) * 64];
+            g2 += gr[q + 2] * WT[(q + 2) * 64]; g3 += gr[q + 3] * WT[(q + 3) * 64];
+          }
+          ga[t] += (g0 + g1) + (g2 + g3);
         }
         __syncthreads();
+        TMARK(10);
       }
-      chunk_mlp_backward(deg, Z, ga, gb, gF, P.L0_W1, P.L0_W2, P.L0_W3, @ACT0@, u);
+      chunk_mlp_backward(deg, Z, ga, gb, gF, P.L0_W1T, P.L0_W2T, P.L0_W3T, @ACT0@, u);
+      TMARK(11);
       chunk_forces(P, r, e0, deg, gYs, gF, red, u);
+      TMARK(12);
       __syncthreads();
     }
   }
@@ -399,7 +439,7 @@ __global__ void __launch_bounds__(128) mace_backward(BParams P) {
 """
 
 
-def build_step_spec(model) -> StepSpec:
+def build_step_spec(model, mb: int = MB, min_blocks: int = MIN_BLOCKS) -> StepSpec:
     fwd = build_full_spec(model)
     n_el = fwd.n_elements
     # ---- backward generated pieces
@@ -413,15 +453,15 @@ def build_step_spec(model) -> StepSpec:
             off += 2 * l + 1
         code[f"NMID{li}"] = off
         code[f"NPATHS{li}"] = len(blk.conv_tp.instructions)
-        code[f"LINT{li}"] = gen_linear_T(blk.linear, "gAs", 16, [0, 1, 4, 9], "gagg", mid_off, f"L{li}_Wlin")
+        code[f"LINT{li}"] = gen_linear_T(blk.linear, "gAs", 16, [0, 1, 4, 9], "gagg", mid_off, f"L{li}_WlinT")
         poff, off = [], 0
         for _, _, l in blocks(prod.linear.irreps_in):
             poff.append(off)
             off += 2 * l + 1
         code[f"NB{li}"] = off
         if li == 0:
-            code["PRODT0"] = gen_linear_T(prod.linear, "vec", 4, poff, "gB", poff, "L0_Wprod")
-    bwd = BWD.replace("@MB@", str(MB))
+            code["PRODT0"] = gen_linear_T(prod.linear, "vec", 4, poff, "gB", poff, "L0_WprodT")
+    bwd = BWD.replace("@MB@", str(mb)).replace("@MINB@", str(min_blocks))
     for k, v in code.items():
         bwd = bwd.replace(f"@{k}@", str(v))
     geo_vjp = gen_geometry_vjp(float(model.r_max), len(model.radial_embedding.bessel_fn.bessel_weights),
@@ -455,15 +495,27 @@ def build_step_spec(model) -> StepSpec:
                         "  P.A0s = A0s.data_ptr<float>(); P.A1s = A1s.data_ptr<float>(); P.z1s = z1s.data_ptr<float>();")
     full = full.replace("  return {energy, up0, up1};", "  return {energy, up0, up1, A0s, A1s, z1s};")
     assert full.count("P.A0s[") == 1 and full.count("P.A1s[") == 1 and full.count("P.z1s[") == 1, "forward save edits"
-    smem = 4 * (128 * 16 + MB * 16 + MB * 8 + 3 * MB * 64 + MB * 128 + MB * 4 * 128 + MB * 16 + 2 * MB * 64 + MB * 8 + 128 * 4 + 8)
+    MB_ = mb
+    smem = 4 * (128 * 16 + MB_ * 16 + MB_ * 8 + 3 * MB_ * 64 + MB_ * 128 + MB_ * 4 * 128 + MB_ * 16 + 2 * MB_ * 64 + MB_ * 8 + 128 * 4 + 8 + MB_ * 64)
     host = HOST_BWD.replace("@SMEM@", str(smem))
     source = full.replace("int64_t max_grid() {", geo_vjp + bwd + host + "\nint64_t max_grid() {", 1)
-    return StepSpec(source=source, tensors=fwd.tensors, smem_bytes=smem)
+    T = dict(fwd.tensors)
+    for name in ("L0_Wlin", "L0_Wprod", "L1_Wlin", "L1_Wprod", "L1_Wup"):
+        T[name + "T"] = T[name].transpose(-1, -2).contiguous()          # [instr, v, q]
+    T["L1_WscT"] = T["L1_Wsc"].transpose(-1, -2).contiguous()          # [element, w, q]
+    for li in (0, 1):
+        for j in (1, 2, 3):
+            T[f"L{li}_W{j}T"] = T[f"L{li}_W{j}"].t().contiguous()       # [out, in]
+        W4 = T[f"L{li}_W4"]                                              # [64, P*128] -> [P, 128, 64]
+        T[f"L{li}_W4T"] = W4.view(64, -1, 128).permute(1, 2, 0).contiguous()
+    return StepSpec(source=source, tensors=T, smem_bytes=smem)
 
 
 HOST_BWD = r"""
 torch::Tensor backward(torch::Tensor pos, torch::Tensor shift, torch::Tensor rowptr, torch::Tensor senders,
-                       torch::Tensor elem, std::vector<torch::Tensor> saved, std::vector<torch::Tensor> W, int64_t grid) {
+                       torch::Tensor elem, std::vector<torch::Tensor> saved, std::vector<torch::Tensor> W, int64_t grid,
+                       torch::Tensor timers) {
+  // W: the forward weights in WEIGHT_ORDER followed by the transposed copies in BWD_ORDER
   const int n = pos.size(0);
   auto opt = pos.options();
   auto dup1 = torch::empty({n, 512}, opt), gh1 = torch::empty({n, 512}, opt), forces = torch::empty({n, 3}, opt);
@@ -479,7 +531,12 @@ torch::Tensor backward(torch::Tensor pos, torch::Tensor shift, torch::Tensor row
   P.L1_W1 = W[14].data_ptr<float>(); P.L1_W2 = W[15].data_ptr<float>(); P.L1_W3 = W[16].data_ptr<float>(); P.L1_W4 = W[17].data_ptr<float>();
   P.L1_Wup = W[18].data_ptr<float>(); P.L1_Wsc = W[19].data_ptr<float>(); P.L1_Wlin = W[20].data_ptr<float>();
   P.L1_Wsym = W[21].data_ptr<float>(); P.L1_Wprod = W[22].data_ptr<float>();
+  P.L0_WlinT = W[23].data_ptr<float>(); P.L0_WprodT = W[24].data_ptr<float>(); P.L1_WlinT = W[25].data_ptr<float>();
+  P.L1_WprodT = W[26].data_ptr<float>(); P.L1_WupT = W[27].data_ptr<float>(); P.L1_WscT = W[28].data_ptr<float>();
+  P.L0_W1T = W[29].data_ptr<float>(); P.L0_W2T = W[30].data_ptr<float>(); P.L0_W3T = W[31].data_ptr<float>(); P.L0_W4T = W[32].data_ptr<float>();
+  P.L1_W1T = W[33].data_ptr<float>(); P.L1_W2T = W[34].data_ptr<float>(); P.L1_W3T = W[35].data_ptr<float>(); P.L1_W4T = W[36].data_ptr<float>();
   P.dup1 = dup1.data_ptr<float>(); P.gh1 = gh1.data_ptr<float>(); P.forces = forces.data_ptr<float>();
+  P.timers = timers.numel() ? (unsigned long long*)timers.data_ptr<int64_t>() : nullptr;
   static bool attr = false;
   if (!attr) { cudaFuncSetAttribute(mace_backward, cudaFuncAttributeMaxDynamicSharedMemorySize, @SMEM@); attr = true; }
   void* args[] = {&P};
@@ -498,19 +555,23 @@ int64_t max_grid_bwd() {
 """
 
 
-def load_step(spec: StepSpec, verbose=False):
+def load_step(spec: StepSpec, verbose=False, timers=False):
     from torch.utils.cpp_extension import load_inline
 
-    name = "mace_step_" + hashlib.sha1(spec.source.encode()).hexdigest()[:10]
+    name = "mace_step_" + ("t_" if timers else "") + hashlib.sha1(spec.source.encode()).hexdigest()[:10]
     decl = ("std::vector<torch::Tensor> forward(torch::Tensor pos, torch::Tensor shift, torch::Tensor rowptr, "
             "torch::Tensor senders, torch::Tensor elem, torch::Tensor batch, int64_t n_graphs, "
             "std::vector<torch::Tensor> W, int64_t grid);\n"
             "torch::Tensor backward(torch::Tensor pos, torch::Tensor shift, torch::Tensor rowptr, torch::Tensor senders, "
-            "torch::Tensor elem, std::vector<torch::Tensor> saved, std::vector<torch::Tensor> W, int64_t grid);\n"
+            "torch::Tensor elem, std::vector<torch::Tensor> saved, std::vector<torch::Tensor> W, int64_t grid, torch::Tensor timers);\n"
             "int64_t max_grid();\nint64_t max_grid_bwd();")
     return load_inline(name=name, cpp_sources=decl, cuda_sources=spec.source,
                        functions=["forward", "backward", "max_grid", "max_grid_bwd"],
-                       extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"], verbose=verbose)
+                       extra_cuda_cflags=["-O3", "--use_fast_math", "-lineinfo"] + (["-DSTEP_TIMERS"] if timers else []), verbose=verbose)
 
 
-__all__ = ["build_step_spec", "load_step", "WEIGHT_ORDER", "MB"]
+BWD_ORDER = ["L0_WlinT", "L0_WprodT", "L1_WlinT", "L1_WprodT", "L1_WupT", "L1_WscT",
+             "L0_W1T", "L0_W2T", "L0_W3T", "L0_W4T", "L1_W1T", "L1_W2T", "L1_W3T", "L1_W4T"]
+STEP_ORDER = WEIGHT_ORDER + BWD_ORDER
+
+__all__ = ["build_step_spec", "load_step", "WEIGHT_ORDER", "BWD_ORDER", "STEP_ORDER", "MB"]

@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[2])]
 from baselines_mace import sweep  # noqa: E402
 from check_block import busy  # noqa: E402
 from check_full import kernel_inputs  # noqa: E402
-from codegen_step import WEIGHT_ORDER, build_step_spec, load_step  # noqa: E402
+from codegen_step import STEP_ORDER, WEIGHT_ORDER, build_step_spec, load_step  # noqa: E402
 from profile_mace import batch_of, build  # noqa: E402
 
 
@@ -34,6 +34,7 @@ def main(argv=None):
     p.add_argument("--no-baselines", action="store_true")
     p.add_argument("--out", type=Path)
     args = p.parse_args(argv)
+    from geot.harness.exclusive import other_gpu_processes, wait_for_exclusive
     from geot.harness.timing import capture_graph, time_kernel
 
     dev = torch.device("cuda")
@@ -42,6 +43,7 @@ def main(argv=None):
     spec = build_step_spec(model)
     ext = load_step(spec)
     W = [spec.tensors[k].to(dev) for k in WEIGHT_ORDER]
+    WB = [spec.tensors[k].to(dev) for k in STEP_ORDER]
     gf, gb = int(ext.max_grid()), int(ext.max_grid_bwd())
     m64 = build("e3nn", dev, 20.0)
     m64.load_state_dict(model.state_dict())
@@ -56,7 +58,7 @@ def main(argv=None):
 
         def step():
             out = ext.forward(K["pos"], K["shift"], K["rowptr"], K["senders"], K["elem"], K["batch"], K["n_graphs"], W, min(gf, n))
-            f = ext.backward(K["pos"], K["shift"], K["rowptr"], K["senders"], K["elem"], list(out[1:]), W, min(gb, n))
+            f = ext.backward(K["pos"], K["shift"], K["rowptr"], K["senders"], K["elem"], list(out[1:]), WB, min(gb, n), torch.empty(0, dtype=torch.int64, device=dev))
             return out[0], f
         e_k, f_k = step()
         torch.cuda.synchronize()
@@ -69,6 +71,7 @@ def main(argv=None):
                    force_err_vs_fp64=float((f_k.double() - f64).abs().max()) / scale,
                    mace_fp32_force_err=float((f32 - f64).abs().max()) / scale,
                    energy_err=float((e_k.double() - e64).abs().max() / e64.abs().max()))
+        wait_for_exclusive(dev, 3600)                                  # timings only on an otherwise idle GPU
         row["step_eager_ms"] = time_kernel(step, warmup=3, reps=30, min_warmup_ms=100, flush=False).median_ms
         row["step_busy_ms"], row["step_launches"] = busy(step)
         g, _ = capture_graph(step)
@@ -83,6 +86,7 @@ def main(argv=None):
             fc()
             row["cueq_eager_ms"] = time_kernel(fc, warmup=3, reps=30, min_warmup_ms=100, flush=False).median_ms
             row["cueq_busy_ms"], row["cueq_kernels"] = busy(fc)
+        row["contended"] = bool(other_gpu_processes(dev))
         rows.append(row)
         print(json.dumps({k: (f"{v:.2e}" if "err" in k else round(v, 4) if isinstance(v, float) else v) for k, v in row.items()}),
               flush=True)
