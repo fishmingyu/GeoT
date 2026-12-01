@@ -315,3 +315,33 @@ speedups reported above come from removing launch and framework overhead
 that a working CUDA-graph capture would also remove, not from faster
 kernels. In an MD loop the same holds once the baselines pad the edge list to
 a fixed capacity so that the step can be captured.
+
+## Go / no-go: stop (2026-11-30)
+
+Goal set for a time-boxed attempt: a kernel at least 1.3x faster than an
+ideally captured fused cuEquivariance on every input. Decision: no-go,
+before spending the implementation time, because of prior work.
+
+JET-MLIPs (Yoo and Ju, arXiv:2611.31865, 24 Nov 2026; code public) already
+fuses edge geometry, a cubic Hermite table that replaces the radial MLP
+(N = 4096 nodes for MACE), the tensor product and neighbour aggregation
+into one forward kernel and one force-backward kernel, and leaves the
+other modules to torch.compile under one CUDA graph. On a 5632-atom
+electrolyte on an H200 it reports 3.1x (MACE-MP-0 large) to 4.1x (MACE-MP-0
+medium) over cuEquivariance when both run inside the same CUDA-graph
+wrapper (5.9x end-to-end against the eager cuEquivariance deployment),
+fp32 force errors at 0.54-1.02x those of the cuEquivariance backend, and
+near-linear scaling to 10^5 atoms.
+
+Against that, the generated whole-model kernels here are slower than an
+ideally captured cuEquivariance above ~1,000 atoms, and the radial MLP
+(about three quarters of the forward FLOPs, recomputed in the backward)
+is the work JET-MLIPs removes by tabulation. Adding tabulation would
+reproduce JET-MLIPs. What would remain new, fusing the non-convolution
+modules as well, only pays below ~1,000 atoms, where a CUDA graph over the
+remaining modules already recovers most of the launch cost. That is not
+enough for the planned paper.
+
+Kept from this direction: the code generator and float64 references
+(energy to 1e-14, forces to ~3e-7), the cuEquivariance capture diagnosis,
+and the measurements above.
