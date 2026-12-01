@@ -272,3 +272,46 @@ replayed as CUDA graphs) (`results/mlip/megakernel/md_throughput_aspirin*.json`)
 In an MD loop the baselines pay their per-step launch and framework overhead
 in full (30-40 ms regardless of size up to ~2,700 atoms), which the two
 launches avoid; energy conservation is the same for all providers.
+
+## Against an ideally captured cuEquivariance (`cueq_capture_diag.py`)
+
+The fused cuEquivariance backend is the fastest set of MACE kernels, but it
+cannot be replayed as a CUDA graph, and every speedup above against "the best
+runnable baseline" leans on that. Why it fails: capture is invalidated inside
+the first fused-convolution call (`cuequivariance.uniform_1d`, operator 261 of
+the energy evaluation). The nsys CUDA API trace shows the extension recording
+an event on the capturing stream and making another stream wait on it;
+`cudaStreamWaitEvent` returns 906 (`cudaErrorStreamCaptureImplicit`: the
+legacy default stream would depend on a capturing stream), and the kernel
+launch that follows fails. Capturing on the warm-up stream and the `relaxed`
+and `global` capture modes all fail the same way; 0.14.0 is the newest
+release. The cause is inside the closed extension, so it is a fixable bug on
+NVIDIA's side, not a property of the approach.
+
+How much would capture give? For the two backends that capture (e3nn,
+OpenEquivariance), graph replay takes the same time as the summed kernel
+durations measured by the profiler (busy time), to within 0.23 us per kernel
+on 168 atoms and within noise from 672 atoms on. So the busy time of fused
+cuEquivariance is what a captured cuEquivariance step would cost:
+
+| Input | Atoms | fused cueq eager (ms) | fused cueq busy = ideal capture (ms) | generated kernels (ms) | ideal cueq / kernels |
+| --- | --- | --- | --- | --- | --- |
+| aspirin_x8 | 168 | 32.5 | 1.44 | 0.68 | 2.10x |
+| aspirin_x32 | 672 | 28.3 | 2.27 | 1.80 | 1.26x |
+| aspirin_x128 | 2,688 | 26.5 | 6.32 | 6.45 | 0.98x |
+| water_300 | 300 | 34.6 | 2.29 | 2.54 | 0.90x |
+| si_512 | 512 | 32.8 | 2.29 | 2.43 | 0.94x |
+| water_3000 | 3,000 | 34.8 | 13.70 | 19.28 | 0.71x |
+| si_4096 | 4,096 | 29.9 | 12.31 | 14.57 | 0.84x |
+
+Against this bound the generated kernels win only on sparse molecule batches
+below ~1,000 atoms (2.1x at 168 atoms, 1.26x at 672) and lose by 2-29%
+everywhere else, including 300-512-atom dense water and Si. At 168 atoms the
+bound is set by kernel count, not work: 578 kernels in 1.44 ms is about 2.5 us
+per kernel, close to the minimum duration of a kernel even inside a graph.
+Per FLOP the two are similar (about 21 GFLOP at 672 atoms: 11.8 TFLOP/s for
+the generated kernels, 9.4 TFLOP/s for cuEquivariance's), so the large
+speedups reported above come from removing launch and framework overhead
+that a working CUDA-graph capture would also remove, not from faster
+kernels. In an MD loop the same holds once the baselines pad the edge list to
+a fixed capacity so that the step can be captured.
