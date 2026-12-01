@@ -32,6 +32,7 @@ def main(argv=None):
     p.add_argument("--inputs", nargs="+", default=["aspirin_x8", "aspirin_x32", "aspirin_x128", "water_300", "si_512",
                                                    "water_3000", "si_4096"])
     p.add_argument("--no-baselines", action="store_true")
+    p.add_argument("--no-check", action="store_true", help="time only (large inputs where the fp64 reference does not fit)")
     p.add_argument("--out", type=Path)
     args = p.parse_args(argv)
     from geot.harness.exclusive import other_gpu_processes, wait_for_exclusive
@@ -62,15 +63,18 @@ def main(argv=None):
             return out[0], f
         e_k, f_k = step()
         torch.cuda.synchronize()
-        f32 = model(dict(b), training=False, compute_force=True)["forces"].detach().double()
-        b64 = {k: (v.double() if torch.is_tensor(v) and v.is_floating_point() else v) for k, v in b.items()}
-        r64 = m64(dict(b64), training=False, compute_force=True)
-        f64, e64 = r64["forces"].detach(), r64["energy"].detach()
-        scale = float(f64.abs().max())
-        row = dict(input=name, atoms=n, edges=int(K["senders"].shape[0]),
-                   force_err_vs_fp64=float((f_k.double() - f64).abs().max()) / scale,
-                   mace_fp32_force_err=float((f32 - f64).abs().max()) / scale,
-                   energy_err=float((e_k.double() - e64).abs().max() / e64.abs().max()))
+        row = dict(input=name, atoms=n, edges=int(K["senders"].shape[0]))
+        if args.no_check:
+            row["finite"] = bool(torch.isfinite(f_k).all() and torch.isfinite(e_k).all())
+        else:
+            f32 = model(dict(b), training=False, compute_force=True)["forces"].detach().double()
+            b64 = {k: (v.double() if torch.is_tensor(v) and v.is_floating_point() else v) for k, v in b.items()}
+            r64 = m64(dict(b64), training=False, compute_force=True)
+            f64, e64 = r64["forces"].detach(), r64["energy"].detach()
+            scale = float(f64.abs().max())
+            row.update(force_err_vs_fp64=float((f_k.double() - f64).abs().max()) / scale,
+                       mace_fp32_force_err=float((f32 - f64).abs().max()) / scale,
+                       energy_err=float((e_k.double() - e64).abs().max() / e64.abs().max()))
         wait_for_exclusive(dev, 3600)                                  # timings only on an otherwise idle GPU
         row["step_eager_ms"] = time_kernel(step, warmup=3, reps=30, min_warmup_ms=100, flush=False).median_ms
         row["step_busy_ms"], row["step_launches"] = busy(step)

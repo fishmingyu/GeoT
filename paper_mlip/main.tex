@@ -1,0 +1,110 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx,booktabs,amsmath,amssymb,xcolor,url}
+\newcommand{\sys}{FusedStep}
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
+\begin{document}
+\title{Two Launches per Step: Whole-Model Force Kernels for\\Equivariant Interatomic-Potential Molecular Dynamics}
+\author{\IEEEauthorblockN{Anonymous Authors}}
+\maketitle
+
+\begin{abstract}
+Molecular dynamics with an equivariant machine-learned interatomic potential evaluates energy and forces once per time step, millions of times, usually for hundreds to a few thousand atoms. At these sizes a MACE force evaluation in current PyTorch backends issues about 580 GPU kernels, and the fastest of them (cuEquivariance) cannot be replayed as a CUDA graph: on an H100 a 672-atom step takes 28.3\,ms although its kernels run for 2.27\,ms. We present \sys, which generates two cooperative CUDA kernels from a trained MACE model, one for the energy and one for the forces, covering edge geometry, radial MLPs, channel-wise tensor products, correlation-3 symmetric contractions, readouts and the full backward pass. One thread owns one feature channel, edges are reduced per receiving atom over a receiver-sorted CSR without atomics, the last radial-MLP layer is fused into the tensor product so per-edge weights never reach memory, and the backward recomputes edge quantities instead of storing them. Forces agree with MACE's float64 autograd forces to $3\times10^{-6}$--$8\times10^{-6}$ relative and conserve energy in NVE runs as well as MACE's own forces. A step takes 0.68\,ms at 168 atoms and 1.80\,ms at 672 atoms, $5.4\times$ and $5.6\times$ faster than the best of the e3nn, OpenEquivariance and cuEquivariance backends, including CUDA-graph replay where it applies; inside a molecular-dynamics loop, where the edge set changes every step, \sys{} is $6.1\times$--$31.8\times$ faster than these backends up to 2,688 atoms.
+\end{abstract}
+
+\section{Introduction}
+Equivariant message-passing potentials such as MACE~\cite{batatia2022mace} are now routinely used to run molecular dynamics (MD) of molecules, liquids and materials at near-quantum accuracy. Each MD step needs one energy and force evaluation, and a trajectory needs millions of steps, so the latency of one evaluation determines the simulated time per day. Many production simulations are small: a solvated drug-like molecule or a few thousand atoms of liquid or electrolyte.
+
+At these sizes the GPU is mostly idle. Table~\ref{tab:motivation} shows a two-layer MACE model (MACE-OFF23-medium shape) on an H100 PCIe. The fused cuEquivariance backend launches about 580 kernels per force evaluation; for 168 to 672 atoms the step takes 28--35\,ms while its kernels are busy for 1.4--2.3\,ms. CUDA graphs would remove the launch cost, but the cuEquivariance kernels invalidate stream capture in our environment (version 0.14), and the backends that can be captured (e3nn~\cite{geiger2022e3nn} and OpenEquivariance~\cite{bharadwaj2025oeq}) have slower kernels: 3.7--17.6\,ms. Inside an MD loop the situation is worse, since the edge set changes every step and none of the backends is replayed as a graph. Recent work fuses individual operators, the tensor product~\cite{bharadwaj2025oeq,lee2025flashtp} or the convolution with tabulated radial weights~\cite{jetmlips}, but the remaining operators and the backward pass still run as hundreds of kernels.
+
+We take the whole force evaluation as the unit of compilation. \sys{} reads a trained MACE model and generates two cooperative CUDA kernels: the forward kernel computes the energy from positions, elements and a receiver-sorted edge list, and the backward kernel computes the forces. Four decisions make this practical. (1) One thread owns one of the 128 feature channels and one thread block owns one receiving atom at a time, so every equivariant operation becomes per-channel straight-line code and each edge's work is spread over the channels. (2) Messages are reduced per receiving atom over a receiver-sorted CSR in registers, the segmented reduction of GeoT~\cite{yu2024geot}, so the forward pass needs no atomics. (3) The last layer of the radial MLP is fused into the tensor product path by path, so the 1,280 per-edge weights are never written to memory. (4) The backward pass recomputes edge geometry and radial activations instead of storing them, differentiates the geometry symbolically, and sends sender-side gradients with atomics. All coefficients are read from the model and baked into the source; float64 unrolled references of every stage check the generated code.
+
+\sys{} reproduces MACE's forces to within the precision of float32 and conserves energy in NVE runs as MACE does. A step is $5.4\times$ faster than the best backend at 168 atoms, $5.6\times$ at 672 and $1.4\times$--$1.9\times$ at 3,000--4,000 atoms; in an MD loop it reaches 47.6\,ns/day for 168 atoms, $31.8\times$ the best backend. We also report two negative results: the kernel needs no structure-adaptive schedule, and tensor cores do not pay off at these sizes.
+
+\noindent Contributions:
+\begin{itemize}
+\item A measurement of where small-system MACE force evaluations spend their time: 578--585 kernels, 1.4--2.3\,ms of kernel time inside 28--35\,ms steps, and an intrinsic work of about 21\,GFLOP at 672 atoms (Section~\ref{sec:motivation}).
+\item The design of two generated whole-model kernels for energy and forces, with channel-parallel execution, receiver-segmented reduction, MLP--tensor-product fusion and a recompute-based backward (Section~\ref{sec:design}).
+\item An evaluation on molecule batches, liquid water and crystals against three MACE backends, including MD throughput and energy conservation (Section~\ref{sec:eval}).
+\end{itemize}
+
+\section{Background and motivation}\label{sec:motivation}
+\paragraph{MACE} For atoms $i$ with element $z_i$ and edges $j\to i$ within a cutoff $r_{\max}$, MACE computes per layer: edge features from the unit vector (real spherical harmonics $Y(\hat r_{ji})$ up to $l=3$) and the distance (8 Bessel functions times a polynomial cutoff); per-edge weights $w_{ji}=\mathrm{MLP}(\phi(r_{ji}))$ ($8\to64\to64\to64\to P\cdot128$ for $P$ tensor-product paths); a channel-wise tensor product of the sender features with $Y$ weighted by $w_{ji}$, summed over the incoming edges of $i$ and mixed by a linear layer; a symmetric contraction of correlation order 3 with element-dependent weights; a linear layer and a skip connection. Readouts sum to the energy, and the forces are $F_i=-\partial E/\partial \mathbf{x}_i$. Our model has two layers, 128 channels, hidden irreps $128\times0e+128\times1o$, $r_{\max}=5$\,\AA{} and random weights (costs depend on shapes, not values).
+
+\paragraph{Where the time goes}
+\begin{table}[t]
+\caption{Energy + forces of a two-layer MACE model on small inputs (H100 PCIe, ms). The fused cuEquivariance backend issues about 580 kernels that are busy for a small fraction of the step and cannot be captured as a CUDA graph; the capturable backends have slower kernels.}
+\label{tab:motivation}
+\centering\small\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrr}\toprule
+& & \multicolumn{3}{c}{fused cueq} & OEQ & e3nn\\\cmidrule(lr){3-5}
+Input & Atoms & eager & busy & kernels & graph & graph\\\midrule
+\tabinput{tab_motivation_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+Counting the floating-point work from the cuEquivariance descriptors and the dense layers, a 672-atom step needs about 21\,GFLOP (forward plus an estimated $2\times$ for the backward), 0.71\,ms at 30\,TFLOP/s. The fused cuEquivariance kernels run at about 9\,TFLOP/s on this input, and the best runnable backend at about 2\,TFLOP/s. The gap is not in any single operator: inside the fused convolution the best accumulation strategy even flips with the input (atomic accumulation is $1.8\times$ faster on a 672-atom molecule batch, receiver-sorted accumulation $3.4\times$--$3.8\times$ faster from 5,000 atoms), but the two convolutions account for only 0.35\,ms of the 2.27\,ms of kernel time on that input. The rest is spread over hundreds of small kernels.
+
+\section{Design}\label{sec:design}
+\paragraph{Overview} \sys{} replaces the force evaluation with two cooperative launches. The forward kernel has three stages separated by grid-wide barriers. Stage A computes, per atom, the element embedding, the first layer's input linear and its skip connection. Stage B processes each receiving atom: it computes the geometry of its incoming edges from positions, the radial MLP, the tensor product over those edges and the interaction linear, then the symmetric contraction, product linear and skip connection of layer 0, the layer-0 readout, and the second layer's input linear and skip connection. Stage C does the same for layer 1 and adds the MLP readout to the structure's energy. The backward kernel has two stages, layer 1 then layer 0, separated by one barrier. The barriers are needed because a layer reads the features of other atoms (the senders).
+
+\paragraph{Channel-parallel execution and segmented reduction} A thread block of 128 threads owns one receiving atom at a time (blocks loop over atoms); thread $u$ owns channel $u$. Edges are sorted by receiver, so the incoming edges of an atom form one contiguous segment of a CSR. Thread $u$ accumulates the tensor-product outputs of its channel over the whole segment in registers (40 values per channel for the second layer), and the interaction linear then mixes channels through shared memory. Each edge's work is spread over 128 threads regardless of the atom's degree, which matters for Section~\ref{sec:sched}. Geometry and the first three MLP layers are computed cooperatively for chunks of edges in shared memory.
+
+\paragraph{MLP--tensor-product fusion} The last MLP layer produces $P\cdot128$ weights per edge (1,280 for the second layer). \sys{} loops over paths: thread $u$ loads its column of the path's slice of the last layer once (64 values, coalesced across threads), computes its channel's weight for every edge of the chunk from the shared hidden activations, and immediately applies the path's tensor product with the gathered sender features and the edge spherical harmonics. The per-edge weights never reach memory. Wigner 3j coefficients and path weights are constants in the generated source.
+
+\paragraph{Symmetric contraction} The correlation-3 contraction of each output irrep is a polynomial in the 16 components of a channel, $\sum_{\nu\le3}\sum U_\nu[m,i_1..i_\nu,k]\,w_\nu[z,k,c]\prod_t A_c[i_t]$, whose $U$ tensors are sparse (353 nonzeros for a scalar output, 1,626 for a vector output at $\nu=3$). \sys{} emits straight-line per-channel code over the nonzeros grouped by $(m,k)$, with the element-dependent weights read per atom.
+
+\paragraph{Backward} The backward kernel runs the chain in reverse per receiving atom: readout, product linear, symmetric contraction (derivative of the generated polynomial) and interaction linear, all transposed. Over the incoming edges it recomputes the geometry and the radial-MLP activations, then per path computes the gradients of the tensor product with respect to the per-edge weights, the spherical harmonics and the sender features. Weight gradients are reduced into the last MLP layer and propagated back to the radial basis; spherical-harmonic gradients are reduced over channels with warp shuffles; sender-feature gradients are added to the sending atoms with atomics. The vector--Jacobian product of the edge geometry (spherical harmonics and radial basis as functions of the edge vector) is generated by symbolic differentiation with common-subexpression elimination. Forces are accumulated at both ends of each edge. Layer 0 needs no sender gradients, since its input features depend only on the element.
+
+\paragraph{Code generation and checking} The generator reads the model's e3nn and MACE modules (instructions, path weights, Wigner coefficients, $U$ tensors, layer constants) and emits the CUDA source. Every stage was first written as a float64 unrolled reference that matches the model: one interaction block to $1.5\times10^{-8}$, the energy to $10^{-14}$ and the forces to $3\times10^{-7}$ relative (limited by float32 coefficient buffers in e3nn). One pitfall: with fast math, \texttt{powf(x,2)} is evaluated as $\exp_2(2\log_2 x)$ and returns NaN for negative $x$, so the generated geometry code expands integer powers into products.
+
+\section{Implementation}
+The generator is about 1,100 lines of Python (forward 524, forces 587) and emits about 8,700 lines of CUDA for the model used here; the float64 references add about 550 lines. The kernels are compiled with nvcc 12.8 through PyTorch's extension loader and launched with \texttt{cudaLaunchCooperativeKernel}. Weights are pre-scaled by their normalization constants; transposed copies make every transposed product a coalesced read. The backward uses 63\,KB of dynamic shared memory per block, 12 edges per chunk and at least 3 blocks per SM.
+
+\section{Evaluation}\label{sec:eval}
+\paragraph{Setup} One NVIDIA H100 PCIe (80\,GB), CUDA 12.8, PyTorch 2.9.0, MACE 0.3.17, e3nn 0.6.0, cuEquivariance 0.14.0, OpenEquivariance 0.7.0 (0.8 requires PyTorch 2.10). Clocks were not locked. Times are medians of CUDA-event timings after warm-up, measured only when no other process was on the GPU. Inputs are batches of rMD17 aspirin frames~\cite{christensen2020gradients} (isolated molecules), liquid water (about 1\,g/cm$^3$, periodic) and Si diamond and Cu fcc supercells with small random displacements. Baselines are MACE's e3nn, cuEquivariance, fused-convolution cuEquivariance and OpenEquivariance backends, each in a fresh process, with CUDA-graph replay wherever capture works (e3nn, OpenEquivariance). torch.compile does not help: on 672 atoms the e3nn model takes 25.9\,ms with \texttt{reduce-overhead}, and the cuEquivariance model fails to capture.
+
+\paragraph{Correctness} Table~\ref{tab:step} lists the maximum force error relative to MACE's float64 autograd forces. \sys{} stays within $3.2\times10^{-6}$--$8.4\times10^{-6}$, three to five times MACE's own float32 error, from fast math and a different accumulation order. In a 1\,ps NVE run (168 atoms, 2,000 steps of 0.5\,fs, neighbour list rebuilt every step) the total energy drifts by $1.1\times10^{-4}$\,eV with \sys{} and $0.9\times10^{-4}$\,eV with MACE's forces; the two trajectories stay within 0.002\,\AA{} for 500\,fs and then separate (0.19\,\AA{} at 1\,ps), as float32 rounding differences grow in chaotic dynamics.
+
+\begin{table*}[t]
+\caption{One force evaluation (energy + forces). Error: maximum force error relative to MACE's float64 autograd forces (MACE float32 in parentheses). Baseline: fastest of the four MACE backends for that input, with CUDA-graph replay where capture works.}
+\label{tab:step}
+\centering\small
+\begin{tabular}{lrrrrrr}\toprule
+Input & Atoms & Edges & Force error & \sys{} (ms) & Best baseline (ms) & Speedup\\\midrule
+\tabinput{tab_step_rows.tex}
+\bottomrule\end{tabular}
+\end{table*}
+
+\paragraph{Step latency} Table~\ref{tab:step} and Fig.~\ref{fig:latency}. Below 1,000 atoms \sys{} is $2.4\times$--$5.6\times$ faster than the best backend even when that backend is replayed as a CUDA graph, and $4.1\times$ at 2,688 atoms. At 3,000--4,000 atoms the advantage shrinks to $1.4\times$--$1.9\times$, and it reverses on dense inputs beyond: on 9,000 and 30,000 water atoms and 32,768-atom Si the fused cuEquivariance backend takes 43.0, 139.3 and 97.5\,ms against 58.6, 191.2 and 117.8\,ms for \sys{} ($0.73\times$--$0.83\times$), while a 10,752-atom molecule batch is still $1.37\times$ faster with \sys{} (24.6 vs. 33.6\,ms). At these sizes the cuEquivariance kernels are busy enough to hide their launch overhead, and \sys{} runs on CUDA cores at low occupancy (255 registers per thread). The crossover lies between about 4,000 and 9,000 atoms for dense inputs.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_step_latency.pdf}
+\caption{Energy + forces per step against system size. Baselines use their fastest mode (CUDA-graph replay for e3nn and OpenEquivariance; cuEquivariance cannot be captured).}
+\label{fig:latency}
+\end{figure*}
+
+\paragraph{MD throughput} Table~\ref{tab:md} runs the same GPU velocity-Verlet loop with each force provider. Because the edge set changes every step, the baselines run eagerly and pay 29--41\,ms per step up to 672 atoms, while \sys{} pays two launches. \sys{} reaches 47.6\,ns/day at 168 atoms and is $31.8\times$, $14.7\times$ and $6.1\times$ faster than the best backend at 168, 672 and 2,688 atoms, with the same energy drift.
+
+\begin{table}[t]
+\caption{One MD step in the same loop (ms; \sys{}: ns/day in parentheses). Energy drift over 300 steps for \sys{} / OpenEquivariance.}
+\label{tab:md}
+\centering\small\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrrr}\toprule
+Atoms & \sys{} & e3nn & f.\,cueq & OEQ & Speedup & Drift (eV)\\\midrule
+\tabinput{tab_md_rows.tex}
+\bottomrule\end{tabular}
+\end{table}
+
+\paragraph{Schedule sensitivity}\label{sec:sched} The backward has two scheduling parameters, edges per chunk and the minimum number of blocks per SM. Over 18 schedules on eight inputs (molecule batches, water, Si and Cu; 72 measurements) the slowest schedule is $1.13\times$--$1.39\times$ the fastest per input, but one schedule (12 edges, 3 blocks) is optimal on six inputs, has a 0.6\% geometric-mean gap to the per-input best and loses at most 4.9\%. Because each edge's work is spread over channels, an atom's degree changes the number of loop iterations but not the number of busy threads, and a single schedule tuned once suffices. This contrasts with stand-alone sparse aggregation, where the best schedule changes between graph families.
+
+\paragraph{Tensor cores} Computing the per-path edge weights and the reduction into the last MLP layer with tensor cores (WMMA, 3xTF32 to keep float32 accuracy, 16-edge chunks) made the step 12\%--37\% slower. At these sizes the kernels are bound by latency and occupancy; the fixed chunk size, extra shared memory and operand splitting cost more than the saved multiply-adds.
+
+\section{Related work}
+\emph{Fused equivariant operators.} cuEquivariance fuses tensor products and convolutions as segmented polynomials; OpenEquivariance~\cite{bharadwaj2025oeq} generates fused tensor-product and convolution kernels with atomic or deterministic accumulation; FlashTP~\cite{lee2025flashtp} fuses and exploits sparsity in tensor products; JET-MLIPs~\cite{jetmlips} fuses the convolution with tabulated radial weights; the NequIP framework compiles Allegro with fused kernels and AOTInductor. These accelerate operators; \sys{} fuses the whole force evaluation, including the symmetric contraction and the backward pass. \emph{Launch overhead.} TorchMD-Net 2.0 uses CUDA graphs for small systems; megakernels for LLM decoding fuse whole models into persistent kernels. \emph{Sparse aggregation.} GeoT~\cite{yu2024geot} formulates graph aggregation as segmented reductions; \sys{} uses the same receiver-segmented formulation inside a whole-model kernel.
+
+\section{Limitations}
+We evaluate one GPU type (H100 PCIe) with unlocked clocks, one model shape (two-layer MACE-OFF23-medium), float32, and random weights. The generator handles this architecture family (MACE with residual interactions, correlation 3, $l\le3$); other architectures need new generators. The MD loop covers isolated molecules with a simple neighbour list; periodic MD with a cell list, multi-GPU domain decomposition and integration into LAMMPS are future work. JET-MLIPs had no public code at the time of writing. Beyond about 4,000--9,000 atoms of dense liquid or crystal the fused cuEquivariance kernels are faster (by up to $1.37\times$ at 9,000--30,000 water atoms); \sys{} would need tensor-core paths at higher occupancy there.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
