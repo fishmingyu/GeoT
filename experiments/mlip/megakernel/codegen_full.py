@@ -343,7 +343,11 @@ __global__ void __launch_bounds__(128) mace_forward(Params P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += H[1][ee * 64 + i] * wcol[i];
+          { float w1 = 0.f, w2 = 0.f, w3 = 0.f;
+#pragma unroll
+            for (int i = 0; i < 64; i += 4) { w += H[1][ee * 64 + i] * wcol[i]; w1 += H[1][ee * 64 + i + 1] * wcol[i + 1];
+                                              w2 += H[1][ee * 64 + i + 2] * wcol[i + 2]; w3 += H[1][ee * 64 + i + 3] * wcol[i + 3]; }
+            w = (w + w1) + (w2 + w3); }
           const float a0 = P.up0[(size_t)P.senders[e0 + ee] * 128 + u];
           const float* Y = Ysh + ee * 16;
           switch (p) {
@@ -417,7 +421,11 @@ __global__ void __launch_bounds__(128) mace_forward(Params P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += H[1][ee * 64 + i] * wcol[i];
+          { float w1 = 0.f, w2 = 0.f, w3 = 0.f;
+#pragma unroll
+            for (int i = 0; i < 64; i += 4) { w += H[1][ee * 64 + i] * wcol[i]; w1 += H[1][ee * 64 + i + 1] * wcol[i + 1];
+                                              w2 += H[1][ee * 64 + i + 2] * wcol[i + 2]; w3 += H[1][ee * 64 + i + 3] * wcol[i + 3]; }
+            w = (w + w1) + (w2 + w3); }
           const size_t sb = (size_t)P.senders[e0 + ee] * 512;
           const float a0 = P.up1[sb + u];
           const float a1[3] = {P.up1[sb + 128 + 3 * u], P.up1[sb + 128 + 3 * u + 1], P.up1[sb + 128 + 3 * u + 2]};

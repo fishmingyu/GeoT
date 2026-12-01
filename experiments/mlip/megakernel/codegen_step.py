@@ -76,7 +76,7 @@ def gen_tp_bwd(tp, gname: str, with_x1: bool) -> str:
             if ts:
                 out.append(f"        {{ float t = pww * ({' + '.join(ts)});")
                 out.append("          for (int o = 16; o > 0; o >>= 1) t += __shfl_down_sync(0xffffffff, t, o);")
-                out.append(f"          if ((u & 31) == 0) atomicAdd(gYs + ee * 16 + {s2 + j}, t); }}")
+                out.append(f"          if ((u & 31) == 0) gYs[(u >> 5) * MB * 16 + ee * 16 + {s2 + j}] += t; }}")
         out.append("      } break;")
     return "\n".join(out)
 
@@ -231,8 +231,10 @@ __device__ __forceinline__ void chunk_mlp_backward(int deg, const float* Z, floa
 }
 
 // geometry VJP of a chunk into the forces (receiver end summed in-block, sender end with atomics)
-__device__ __forceinline__ void chunk_forces(const BParams& P, int r, int e0, int deg, const float* gYs, const float* gF,
+__device__ __forceinline__ void chunk_forces(const BParams& P, int r, int e0, int deg, float* gYs, const float* gF,
                                              float* red, int u) {
+  for (int t = u; t < deg * 16; t += 128) gYs[t] += gYs[MB * 16 + t] + gYs[2 * MB * 16 + t] + gYs[3 * MB * 16 + t];
+  __syncthreads();
   float fx = 0.f, fy = 0.f, fz = 0.f;
   const float rx = P.pos[3 * r], ry = P.pos[3 * r + 1], rz = P.pos[3 * r + 2];
   for (int t = u; t < deg; t += 128) {
@@ -257,8 +259,8 @@ __global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
   float* Z = Fsh + MB * 8;              // 3 * MB * 64
   float* gwp = Z + 3 * MB * 64;         // MB * 128
   float* gx1p = gwp + MB * 128;         // MB * 4 * 128
-  float* gYs = gx1p + MB * 4 * 128;     // MB * 16
-  float* ga = gYs + MB * 16;            // MB * 64
+  float* gYs = gx1p + MB * 4 * 128;     // 4 warps x MB * 16
+  float* ga = gYs + 4 * MB * 16;        // MB * 64
   float* gb = ga + MB * 64;             // MB * 64
   float* gF = gb + MB * 64;             // MB * 8
   float* vec = gF + MB * 8;             // 128 * 4 scratch
@@ -306,7 +308,7 @@ __global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
       chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, Act, P.L1_W1, P.L1_W2, P.L1_W3, @ACT1@, u);
       TMARK(1);
       for (int t = u; t < deg * 4 * 128; t += 128) gx1p[t] = 0.f;
-      for (int t = u; t < deg * 16; t += 128) gYs[t] = 0.f;
+      for (int t = u; t < 4 * MB * 16; t += 128) gYs[t] = 0.f;
       for (int t = u; t < deg * 64; t += 128) ga[t] = 0.f;
       __syncthreads();
       for (int p = 0; p < @NPATHS1@; ++p) {
@@ -316,7 +318,11 @@ __global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += Act[ee * 64 + i] * wcol[i];
+          { float w1 = 0.f, w2 = 0.f, w3 = 0.f;
+#pragma unroll
+            for (int i = 0; i < 64; i += 4) { w += Act[ee * 64 + i] * wcol[i]; w1 += Act[ee * 64 + i + 1] * wcol[i + 1];
+                                              w2 += Act[ee * 64 + i + 2] * wcol[i + 2]; w3 += Act[ee * 64 + i + 3] * wcol[i + 3]; }
+            w = (w + w1) + (w2 + w3); }
           const size_t sb = (size_t)P.senders[e0 + ee] * 512;
           const float a0 = P.up1[sb + u];
           const float a1[3] = {P.up1[sb + 128 + 3 * u], P.up1[sb + 128 + 3 * u + 1], P.up1[sb + 128 + 3 * u + 2]};
@@ -394,7 +400,7 @@ __global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
       const int deg = min(MB, P.rowptr[r + 1] - e0);
       chunk_forward(P, r, e0, deg, Ysh, Fsh, Z, Act, P.L0_W1, P.L0_W2, P.L0_W3, @ACT0@, u);
       TMARK(8);
-      for (int t = u; t < deg * 16; t += 128) gYs[t] = 0.f;
+      for (int t = u; t < 4 * MB * 16; t += 128) gYs[t] = 0.f;
       for (int t = u; t < deg * 64; t += 128) ga[t] = 0.f;
       __syncthreads();
       for (int p = 0; p < @NPATHS0@; ++p) {
@@ -404,7 +410,11 @@ __global__ void __launch_bounds__(128, @MINB@) mace_backward(BParams P) {
         for (int ee = 0; ee < deg; ++ee) {
           float w = 0.f;
 #pragma unroll
-          for (int i = 0; i < 64; ++i) w += Act[ee * 64 + i] * wcol[i];
+          { float w1 = 0.f, w2 = 0.f, w3 = 0.f;
+#pragma unroll
+            for (int i = 0; i < 64; i += 4) { w += Act[ee * 64 + i] * wcol[i]; w1 += Act[ee * 64 + i + 1] * wcol[i + 1];
+                                              w2 += Act[ee * 64 + i + 2] * wcol[i + 2]; w3 += Act[ee * 64 + i + 3] * wcol[i + 3]; }
+            w = (w + w1) + (w2 + w3); }
           const float a0 = P.up0[(size_t)P.senders[e0 + ee] * 128 + u];
           const float* Y = Ysh + ee * 16;
           float gw = 0.f;
@@ -496,7 +506,7 @@ def build_step_spec(model, mb: int = MB, min_blocks: int = MIN_BLOCKS) -> StepSp
     full = full.replace("  return {energy, up0, up1};", "  return {energy, up0, up1, A0s, A1s, z1s};")
     assert full.count("P.A0s[") == 1 and full.count("P.A1s[") == 1 and full.count("P.z1s[") == 1, "forward save edits"
     MB_ = mb
-    smem = 4 * (128 * 16 + MB_ * 16 + MB_ * 8 + 3 * MB_ * 64 + MB_ * 128 + MB_ * 4 * 128 + MB_ * 16 + 2 * MB_ * 64 + MB_ * 8 + 128 * 4 + 8 + MB_ * 64)
+    smem = 4 * (128 * 16 + MB_ * 16 + MB_ * 8 + 3 * MB_ * 64 + MB_ * 128 + MB_ * 4 * 128 + 4 * MB_ * 16 + 2 * MB_ * 64 + MB_ * 8 + 128 * 4 + 8 + MB_ * 64)
     host = HOST_BWD.replace("@SMEM@", str(smem))
     source = full.replace("int64_t max_grid() {", geo_vjp + bwd + host + "\nint64_t max_grid() {", 1)
     T = dict(fwd.tensors)
