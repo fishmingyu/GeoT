@@ -253,3 +253,22 @@ at 168 atoms, 2.53 -> 3.24 ms on 300 water atoms; force errors 1.1e-5 to
 1.4e-5). The kernel is bound by latency and occupancy rather than FMA
 throughput at these sizes; the fixed 16-edge chunk, the extra shared memory
 and the per-step hi/lo splitting outweigh the saved FMAs.
+
+## MD throughput in the same loop (`md_nve.py --providers ...`)
+
+One velocity-Verlet MD loop on the GPU (neighbour list rebuilt every step
+from the intra-molecular pair list, 0.5 fs, 300 steps, idle GPU), with the
+force provider swapped: the two generated kernel launches, or MACE's e3nn,
+fused-cuEquivariance and OpenEquivariance backends called as MD drivers call
+them (eagerly: the edge set changes every step, so the baselines cannot be
+replayed as CUDA graphs) (`results/mlip/megakernel/md_throughput_aspirin*.json`).
+
+| Atoms | Kernels: ms / step (ns / day) | e3nn | fused cueq | OEQ | Speedup vs best baseline | Energy drift, kernels / OEQ (eV) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 168 | 0.91 (47.6) | 38.9 | 41.3 | 28.9 | 31.8x | 7.0e-5 / 6.9e-5 |
+| 672 | 2.03 (21.3) | 41.7 | 39.0 | 30.0 | 14.8x | 1.4e-4 / 1.4e-4 |
+| 2,688 | 6.68 (6.5) | 67.8 | 40.9 | 40.9 | 6.1x | 9.3e-4 / 8.7e-4 |
+
+In an MD loop the baselines pay their per-step launch and framework overhead
+in full (30-40 ms regardless of size up to ~2,700 atoms), which the two
+launches avoid; energy conservation is the same for all providers.

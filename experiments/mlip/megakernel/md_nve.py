@@ -121,6 +121,8 @@ def main(argv=None):
     p.add_argument("--copies", type=int, default=8)
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--dt", type=float, default=0.5, help="fs")
+    p.add_argument("--providers", nargs="+", default=["kernel", "e3nn"],
+                   help="force providers: kernel, e3nn, cueq, cueq_fused, oeq_fused (MACE backends run eagerly)")
     p.add_argument("--out", type=Path)
     args = p.parse_args(argv)
     dev = torch.device("cuda")
@@ -132,17 +134,29 @@ def main(argv=None):
     WB = [spec.tensors[k].to(dev) for k in STEP_ORDER]
     gf, gb = int(ext.max_grid()), int(ext.max_grid_bwd())
     sysm = System(args.rmd17, args.molecule, args.copies, float(model.r_max), dev)
-    e_k, tr_k, ms_k = run(lambda x: kernel_forces(ext, W, WB, sysm, x, gf, gb), sysm, args.steps, args.dt)
-    e_m, tr_m, ms_m = run(lambda x: mace_forces(model, sysm, x), sysm, args.steps, args.dt)
-    res = dict(atoms=sysm.n, steps=args.steps, dt_fs=args.dt,
-               kernel_drift_ev=float(np.abs(e_k - e_k[0]).max()), mace_drift_ev=float(np.abs(e_m - e_m[0]).max()),
-               kernel_ms_per_step=ms_k, mace_e3nn_ms_per_step=ms_m,
-               max_traj_dev_A=float((tr_k - tr_m).norm(dim=-1).max()),
-               traj_dev_A_at=[float((tr_k[i] - tr_m[i]).norm(dim=-1).max()) for i in (0, len(tr_k) // 4, len(tr_k) // 2, -1)])
+    from geot.harness.exclusive import other_gpu_processes, wait_for_exclusive
+
+    res = dict(atoms=sysm.n, steps=args.steps, dt_fs=args.dt, providers={})
+    energies, trajs = {}, {}
+    for prov in args.providers:
+        if prov == "kernel":
+            fn = lambda x: kernel_forces(ext, W, WB, sysm, x, gf, gb)  # noqa: E731
+        else:
+            m = model if prov == "e3nn" else build(prov, dev, 20.0)
+            fn = (lambda m: lambda x: mace_forces(m, sysm, x))(m)
+        wait_for_exclusive(dev, 3600)
+        e, tr, ms = run(fn, sysm, args.steps, args.dt)
+        energies[prov], trajs[prov] = e, tr
+        res["providers"][prov] = dict(ms_per_step=ms, ns_per_day=args.dt * 1e-6 * 86400e3 / ms,
+                                      drift_ev=float(np.abs(e - e[0]).max()), contended=bool(other_gpu_processes(dev)))
+        print(prov, json.dumps(res["providers"][prov]), flush=True)
+    if "kernel" in trajs and "e3nn" in trajs:
+        tk, tm = trajs["kernel"], trajs["e3nn"]
+        res["traj_dev_A_at"] = [float((tk[i] - tm[i]).norm(dim=-1).max()) for i in (0, len(tk) // 4, len(tk) // 2, -1)]
     print(json.dumps(res, indent=1))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(dict(res, kernel_energy=e_k.tolist(), mace_energy=e_m.tolist()), indent=1))
+        args.out.write_text(json.dumps(dict(res, energies={k: v.tolist() for k, v in energies.items()}), indent=1))
 
 
 if __name__ == "__main__":
