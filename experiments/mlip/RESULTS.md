@@ -245,3 +245,11 @@ times the edge loop runs but not how many threads are busy. A single schedule
 tuned once is enough; unlike the stand-alone SpMM kernels (where the best
 schedule flips between molecular and relational graphs), no per-input
 selection is needed inside this kernel.
+
+Tried and reverted: computing the per-edge, per-path weights and the
+reduction into the last MLP layer with tensor cores (WMMA, 3xTF32 for fp32
+accuracy, 16-edge chunks) made the step 12-37% slower (e.g. 0.69 -> 0.87 ms
+at 168 atoms, 2.53 -> 3.24 ms on 300 water atoms; force errors 1.1e-5 to
+1.4e-5). The kernel is bound by latency and occupancy rather than FMA
+throughput at these sizes; the fixed 16-edge chunk, the extra shared memory
+and the per-step hi/lo splitting outweigh the saved FMAs.
